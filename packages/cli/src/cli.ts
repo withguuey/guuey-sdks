@@ -86,7 +86,7 @@ import {
 import { slugClaim, slugRelease } from './commands/slug';
 import { ApiError } from './client';
 import { printWelcome, printQuickGuide } from './logo';
-import { checkForUpdate, printUpdateNotice } from './update-check';
+import { checkForUpdate, isMachineOutput, printUpdateNotice } from './update-check';
 import { existsSync, readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -1288,11 +1288,11 @@ async function main(): Promise<void> {
   }
 }
 
-// `--json` promises MACHINE-PARSEABLE stdout: the update notice must never
-// pollute it (a scaffold's bootstrap JSON.parses `apps get --json` output —
-// one stray line breaks every scripted consumer the moment a newer version
-// publishes). Stderr keeps the human informed either way.
-const JSON_MODE = process.argv.includes('--json');
+// Machine output (`--json`, `--format json`) promises MACHINE-PARSEABLE stdout:
+// a scaffold's bootstrap JSON.parses `apps get --json`, and usage readers parse
+// `usage export --format json`. The update notice is printed on stderr, never
+// stdout, and is skipped entirely for machine output.
+const JSON_MODE = isMachineOutput(process.argv);
 
 main()
   .then(async () => {

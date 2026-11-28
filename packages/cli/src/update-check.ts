@@ -85,8 +85,26 @@ function isNewer(a: string, b: string): boolean {
   return false;
 }
 
-/** Print update notice if a new version is available. */
+/**
+ * Print the update notice, on STDERR: stdout is a command's output, and a
+ * notice there breaks every consumer that parses it (`usage export --format
+ * json > file`, a pipe into jq) the moment a newer version publishes.
+ */
 export function printUpdateNotice(latestVersion: string, currentVersion: string): void {
-  console.log(`\n  \x1b[33mUpdate available: ${currentVersion} → ${latestVersion}\x1b[0m`);
-  console.log(`  Run: \x1b[1mcurl -fsSL https://guuey.com/install.sh | bash\x1b[0m\n`);
+  console.error(`\n  \x1b[33mUpdate available: ${currentVersion} → ${latestVersion}\x1b[0m`);
+  console.error(`  Run: \x1b[1mcurl -fsSL https://guuey.com/install.sh | bash\x1b[0m\n`);
+}
+
+/**
+ * True when the command was asked for machine-readable output: `--json`, or
+ * `--format json` / `--format=json`. The notice is skipped then, so a script
+ * that captures stderr as well sees only the command's own words.
+ */
+export function isMachineOutput(argv: readonly string[]): boolean {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--json' || arg === '--format=json') return true;
+    if (arg === '--format' && argv[i + 1] === 'json') return true;
+  }
+  return false;
 }
