@@ -70,3 +70,17 @@ describe("validateTurnContext: the server's counts and shape", () => {
     expect(describeTurnContextRefusal({ reason: "not_text" })).toContain("list of text blocks");
   });
 });
+
+describe("describeTurnContextRefusal: the exact sentences", () => {
+  // Pinned byte for byte: the subject is stated once in the source (the widget
+  // inline bundle's payback), and the sentences must read exactly as before.
+  it.each([
+    [{ reason: "too_many_blocks", max: 32 } as const, "This message's context has more than 32 blocks."],
+    [{ reason: "too_large", max: 16384 } as const, "This message's context is larger than 16384 bytes."],
+    [{ reason: "turn_context_kind_unsupported", index: 2 } as const, "Block 3 of this message's context is not a text block."],
+    [{ reason: "not_text" } as const, "This message's context must be a list of text blocks."],
+    [{ reason: "not_text", index: 0 } as const, "Block 1 of this message's context has no text."],
+  ])("%j reads exactly as before", (refusal, sentence) => {
+    expect(describeTurnContextRefusal(refusal)).toBe(sentence);
+  });
+});

@@ -64,16 +64,18 @@ export function validateTurnContext(list: unknown): TurnContextVerdict {
 
 /** One sentence for the person or the developer: which rule, and the cap or the block. */
 export function describeTurnContextRefusal(refusal: TurnContextRefusal): string {
+  // The subject every sentence names, said once.
+  const context = "message's context";
   switch (refusal.reason) {
     case "too_many_blocks":
-      return `This message's context has more than ${refusal.max} blocks.`;
+      return `This ${context} has more than ${refusal.max} blocks.`;
     case "too_large":
-      return `This message's context is larger than ${refusal.max} bytes.`;
+      return `This ${context} is larger than ${refusal.max} bytes.`;
     case "turn_context_kind_unsupported":
-      return `Block ${refusal.index + 1} of this message's context is not a text block.`;
+      return `Block ${refusal.index + 1} of this ${context} is not a text block.`;
     case "not_text":
       return refusal.index === undefined
-        ? "This message's context must be a list of text blocks."
-        : `Block ${refusal.index + 1} of this message's context has no text.`;
+        ? `This ${context} must be a list of text blocks.`
+        : `Block ${refusal.index + 1} of this ${context} has no text.`;
   }
 }

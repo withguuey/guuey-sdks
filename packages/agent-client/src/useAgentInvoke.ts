@@ -427,6 +427,12 @@ export function stallProbeDecision(
   return "adopt";
 }
 
+/** The notice when a resumed thread's history cannot be read: a fresh conversation was started (both arms say it). */
+const RESTORE_FAILED = "Couldn't restore your previous conversation — started a new one.";
+
+/** The close of both stream-ended faces whose history probe found no finished reply. */
+const REPLY_NOT_IN_HISTORY = "the finished reply was not found in history.";
+
 export function useAgentInvoke(opts: UseAgentInvokeOptions): UseAgentInvokeReturn {
   const { endpointUrl, appId } = opts;
   const [messages, setMessages] = useState<AgentMessage[]>([]);
@@ -624,9 +630,7 @@ export function useAgentInvoke(opts: UseAgentInvokeOptions): UseAgentInvokeRetur
             setThreadId(null);
             void adaptersRef.current.storage.save(threadStorageKey(appId), "");
           }
-          setError(
-            "Couldn't restore your previous conversation — started a new one. (This session was not authorized to read the old thread.)",
-          );
+          setError(`${RESTORE_FAILED} (This session was not authorized to read the old thread.)`);
           setErrorCode(CLIENT_ERROR_CODES.THREAD_HISTORY_UNAVAILABLE);
         }
         return;
@@ -653,9 +657,7 @@ export function useAgentInvoke(opts: UseAgentInvokeOptions): UseAgentInvokeRetur
         // which is the exact outage face this guard exists to kill. The
         // fresh mint stays (functional); the notice makes it honest. Loud
         // AND functional, never one without the other.
-        setError(
-          "Couldn't restore your previous conversation — started a new one.",
-        );
+        setError(RESTORE_FAILED);
         setErrorCode(CLIENT_ERROR_CODES.THREAD_HISTORY_UNAVAILABLE);
         return;
       }
@@ -1065,7 +1067,7 @@ export function useAgentInvoke(opts: UseAgentInvokeOptions): UseAgentInvokeRetur
         fruitlessProbes += 1;
         if (fruitlessProbes >= stall.probeAttempts) {
           endTurnWith(() => {
-            setError("The response stream stalled and the finished reply was not found in history.");
+            setError(`The response stream stalled and ${REPLY_NOT_IN_HISTORY}`);
             setErrorCode(CLIENT_ERROR_CODES.STREAM_STALLED);
           });
           return;
@@ -1114,7 +1116,7 @@ export function useAgentInvoke(opts: UseAgentInvokeOptions): UseAgentInvokeRetur
             endTurnWith(() => adoptFrom(adoptedResult));
           } else {
             endTurnWith(() => {
-              setError("The response stream ended before the reply finished, and the finished reply was not found in history.");
+              setError(`The response stream ended before the reply finished, and ${REPLY_NOT_IN_HISTORY}`);
               setErrorCode(CLIENT_ERROR_CODES.STREAM_TRUNCATED);
             });
           }
@@ -1232,9 +1234,7 @@ export function useAgentInvoke(opts: UseAgentInvokeOptions): UseAgentInvokeRetur
               if (!turnAcknowledged(ev)) {
                 endTurnWith(() => {
                   setError(
-                    sentShape === 1
-                      ? "This agent's runtime did not accept the attached images, so the message was stopped before the agent answered."
-                      : "This agent's runtime did not accept the attachments, so the message was stopped before the agent answered.",
+                    `This agent's runtime did not accept the ${sentShape === 1 ? "attached images" : "attachments"}, so the message was stopped before the agent answered.`,
                   );
                   setErrorCode(CLIENT_ERROR_CODES.PARTS_UNSUPPORTED);
                 });

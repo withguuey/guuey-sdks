@@ -1490,42 +1490,16 @@ const CODE_COPY: Record<string, (s: import("./strings.js").ChatStrings) => strin
   // wrong"; the transient family's Retry stays.
   SESSION_BUSY: (s) => s.errorSessionBusy,
   // The reply was cut off for a reason on the platform's side: its own plain
-  // line; the transient family's Retry stays (no ERROR_FAMILIES entry). The
-  // variant for a cut turn that showed a tool row is chosen in codedErrorCopy.
+  // line; the transient family's Retry stays (no ERROR_FAMILIES entry).
   TURN_INTERRUPTED: (s) => s.errorInterrupted,
 };
-
-/** The code whose line depends on what its turn showed (the tools-shown variant). */
-const TURN_INTERRUPTED = "TURN_INTERRUPTED";
-
-/** What a coded error's line may depend on beyond its code: what its turn showed. */
-interface ErrorTurnContext {
-  /** The turn the error ends showed at least one tool row (a tool or a tool group). */
-  toolsShown: boolean;
-}
-
-/** No turn behind the error: a refusal before admission, or a notice before the conversation. */
-const NO_TURN: ErrorTurnContext = { toolsShown: false };
-
-/**
- * Whether the turn at the tail of `rows` showed a tool row: walking back from
- * the end to its user row, a tool or a tool group is found first.
- */
-function turnShowedTool(rows: readonly DisplayItem[]): ErrorTurnContext {
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const kind = rows[i]?.kind;
-    if (kind === "user") return NO_TURN;
-    if (kind === "tool" || kind === "tool-group") return { toolsShown: true };
-  }
-  return NO_TURN;
-}
 
 /**
  * Codes whose error item wears the RETRY tone (guuey#2453): nothing is broken,
  * so the face is the plain surface with the in-place Retry as its only cue.
  * Every other code is a fault.
  */
-const RETRY_TONE_CODES: ReadonlySet<string> = new Set(["WAKE_TIMED_OUT", "SESSION_BUSY", TURN_INTERRUPTED]);
+const RETRY_TONE_CODES: ReadonlySet<string> = new Set(["WAKE_TIMED_OUT", "SESSION_BUSY", "TURN_INTERRUPTED"]);
 
 /**
  * The one tone rule, read by both faces of a failure: the error item's `tone`
@@ -1550,7 +1524,6 @@ function codedErrorCopy(
   code: string | null,
   message: string,
   policy: TranscriptPolicy,
-  turn: ErrorTurnContext,
 ): {
   family: "auth" | "quota" | "transient" | "invalid";
   copy: string;
@@ -1572,13 +1545,8 @@ function codedErrorCopy(
   const perCode = code !== null ? copyByCode[code] : undefined;
   const verbatimVoice = verbatimCodes === "all" || (code !== null && verbatimCodes.includes(code));
   const builtIn = code !== null ? CODE_COPY[code] : undefined;
-  // A cut turn that showed a tool row: the check outranks the sender's own
-  // sentence, which cannot know what the reader was shown. The host's exact
-  // per-code sentence still wins.
-  const toolsLine =
-    code === TURN_INTERRUPTED && turn.toolsShown ? policy.strings.errorInterruptedAfterTools : undefined;
   const specificCopy =
-    perCode ?? toolsLine ?? (verbatimVoice && message !== "" ? message : undefined) ?? builtIn?.(policy.strings);
+    perCode ?? (verbatimVoice && message !== "" ? message : undefined) ?? builtIn?.(policy.strings);
   return { family, copy: specificCopy ?? familyCopy, specific: specificCopy !== undefined, tone: toneOf(code) };
 }
 
@@ -1710,7 +1678,7 @@ export function planTranscript(
     !policy.error.verbatim &&
     lastUser?.clientMessageId !== undefined &&
     inputs.sendStates?.[lastUser.clientMessageId] === "failed"
-      ? codedErrorCopy(inputs.error.code, inputs.error.message, policy, NO_TURN)
+      ? codedErrorCopy(inputs.error.code, inputs.error.message, policy)
       : null;
   // R16 — notice rows are session annotations anchored between turns: a
   // flat notice renders after the conversation slot of the user turn it
@@ -1942,8 +1910,7 @@ export function planTranscript(
     kind: "notice",
     key: n.key,
     expanded: true,
-    // Built at its push, so `conversation` ends with the turn it follows.
-    text: n.failure !== undefined ? codedErrorCopy(n.failure.code, n.text, policy, turnShowedTool(conversation)).copy : n.text,
+    text: n.failure !== undefined ? codedErrorCopy(n.failure.code, n.text, policy).copy : n.text,
     source: n.source,
     sourceLabel: policy.debugDetail && n.source !== null ? n.source : null,
     ...(n.failure !== undefined ? { failure: n.failure } : {}),
@@ -2213,7 +2180,7 @@ export function planTranscript(
   // bubble (R0's `failureLine`), so its error is not drawn twice.
   if (inputs.error && refusedSend === null && !(closedVoice !== null && inputs.error.code === closedVoice.code)) {
     const code = inputs.error.code;
-    const { family, copy, tone } = codedErrorCopy(code, inputs.error.message, policy, turnShowedTool(items));
+    const { family, copy, tone } = codedErrorCopy(code, inputs.error.message, policy);
     items.push({
       kind: "error",
       key: "error",

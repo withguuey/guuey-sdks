@@ -3,9 +3,10 @@
  * the platform's side. Nothing the reader or the agent did was wrong: the
  * kit's own line in place of the transient family's "something went wrong",
  * the family's in-place Retry, the RETRY tone, and the text already written
- * stays above it. A retry is a new turn whose agent does not see which tools
- * the cut turn ran, so a cut turn that SHOWED a tool row gets a line that asks
- * the reader to check those tools first. Live and reloaded read the same.
+ * stays above it. Live and reloaded read the same. The check-the-tools line
+ * for a cut turn that showed a tool row is not in this release: it returns
+ * with guuey#4016's bundle payback (the widget inline bundle had no room for
+ * it), so a tool-row turn reads the plain line here, pinned below.
  */
 import { describe, expect, it } from "vitest";
 import type { AgMessage, AgReduceResult } from "@silverprotocol/core";
@@ -24,8 +25,6 @@ import type { DisplayItem, ErrorItem, NoticeItem, TranscriptInputs } from "./typ
 
 const CODE = "TURN_INTERRUPTED";
 const LINE = "This reply was cut off before it finished. Please try again.";
-const TOOLS_LINE =
-  "This reply was cut off before it finished. Some tools above may already have run, so check them before you try again.";
 /** The sender's own reader sentence (the Router's), which a verbatim-all host shows. */
 const SOURCE = LINE;
 const PARTIAL = "I sent the email and I am now";
@@ -98,15 +97,14 @@ function failureNotice(inputs: TranscriptInputs, policy: TranscriptPolicy = calm
 }
 
 describe("TURN_INTERRUPTED", () => {
-  it("the kit's two lines, exactly (marketing's read of 2026-12-03)", () => {
+  it("the kit's line, exactly (marketing's read of 2026-12-03)", () => {
     expect(defaultChatStrings.errorInterrupted).toBe(LINE);
-    expect(defaultChatStrings.errorInterruptedAfterTools).toBe(TOOLS_LINE);
   });
 
-  it("names nothing internal: no banned word in either line", () => {
-    for (const line of [defaultChatStrings.errorInterrupted, defaultChatStrings.errorInterruptedAfterTools]) {
-      expect(line).not.toMatch(/\b(pool|pods?|workers?|machines?|servers?|restart\w*|capacity|spot|reclaim\w*)\b/i);
-    }
+  it("names nothing internal: no banned word in the line", () => {
+    expect(defaultChatStrings.errorInterrupted).not.toMatch(
+      /\b(pool|pods?|workers?|machines?|servers?|restart\w*|capacity|spot|reclaim\w*)\b/i,
+    );
   });
 
   describe("live", () => {
@@ -119,35 +117,15 @@ describe("TURN_INTERRUPTED", () => {
       expect(texts(planTranscript(inputs, calmPolicy()).items)).toContain(PARTIAL);
     });
 
-    it("a cut turn that showed a tool row: the check-the-tools line, same family and tone", () => {
+    it("a cut turn that showed a tool row reads the same plain line in this release (the check returns with guuey#4016)", () => {
       const inputs = liveInputs([toolCall(), toolResult(), partialText()]);
       const { items } = planTranscript(inputs, calmPolicy());
       expect(items.some((i) => i.kind === "tool" || i.kind === "tool-group")).toBe(true);
-      expect(errorItem(inputs)).toMatchObject({ copy: TOOLS_LINE, family: "transient", tone: "retry" });
+      expect(errorItem(inputs)).toMatchObject({ copy: LINE, family: "transient", tone: "retry" });
     });
 
-    it("a host that hides tool rows: no row was shown, so the plain line (the check would point at nothing)", () => {
-      const hidden = calmPolicy({ tool: { ...calmPolicy().tool, showToolRows: "none" } });
-      expect(errorItem(liveInputs([toolCall(), toolResult(), partialText()]), hidden).copy).toBe(LINE);
-    });
-
-    it("only THIS turn's tools count: a tool row in an earlier turn does not change the line", () => {
-      const inputs: TranscriptInputs = {
-        ...liveInputs([toolCall(), toolResult(), { id: "m3", role: "assistant", content: [{ type: "text", text: "Sent." }] }, partialText()]),
-        messages: [
-          { role: "user", text: "email the team the plan", precedingTurnCount: 0 },
-          { role: "user", text: "and summarise it", precedingTurnCount: 1 },
-        ],
-      };
-      // The fold's second agent turn (the cut one) holds text only.
-      const turns = planTranscript(inputs, calmPolicy()).items.map((i) => i.kind);
-      expect(turns.lastIndexOf("user")).toBeGreaterThan(turns.findIndex((k) => k === "tool" || k === "tool-group"));
-      expect(errorItem(inputs).copy).toBe(LINE);
-    });
-
-    it("the widget's verbatim-all posture shows the sender's sentence, but the check outranks it after a tool row", () => {
+    it("the widget's verbatim-all posture shows the sender's sentence, on the retry tone", () => {
       expect(errorItem(liveInputs([partialText()]), widgetPolicy())).toMatchObject({ copy: SOURCE, tone: "retry" });
-      expect(errorItem(liveInputs([toolCall(), toolResult(), partialText()]), widgetPolicy()).copy).toBe(TOOLS_LINE);
     });
 
     it("a host's exact per-code sentence wins over both lines", () => {
@@ -171,8 +149,8 @@ describe("TURN_INTERRUPTED", () => {
       expect(texts(planTranscript(inputs, calmPolicy()).items)).toContain(PARTIAL);
     });
 
-    it("a reloaded cut turn that showed a tool row reloads with the check-the-tools line", () => {
-      expect(failureNotice(reloadedInputs(true)).text).toBe(TOOLS_LINE);
+    it("a reloaded cut turn that showed a tool row reloads with the same plain line", () => {
+      expect(failureNotice(reloadedInputs(true)).text).toBe(LINE);
     });
   });
 });
