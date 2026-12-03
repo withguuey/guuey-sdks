@@ -150,6 +150,14 @@ export const AGENT_ERROR_CODES = {
    */
   RELAY_INTERRUPTED: "RELAY_INTERRUPTED",
   /**
+   * The turn was cut off before it finished, for a reason on the platform's
+   * side: an in-band failure after some of the reply may have streamed. Not a
+   * fault of the request or of the agent. The text already written stays; not
+   * retried by this SDK, the reader's own retry is the retry. The code names
+   * what the reader saw, not the cause.
+   */
+  TURN_INTERRUPTED: "TURN_INTERRUPTED",
+  /**
    * The agent cannot take conversations right now: the platform has nowhere to run it. A 503 before the stream,
    * sometimes with `Retry-After`. Not retried automatically; the builder or the platform fixes it, not the reader.
    */

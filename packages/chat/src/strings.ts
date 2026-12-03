@@ -146,6 +146,21 @@ export interface ChatStrings {
    * Retry. One line for both busy reasons, never "something went wrong".
    */
   errorSessionBusy: string;
+  /**
+   * R11, code TURN_INTERRUPTED: the reply was cut off before it finished, for
+   * a reason on the platform's side. Nothing the reader or the agent did was
+   * wrong, so the error item wears the retry tone and keeps its in-place
+   * Retry; the text already written stays above it. Names nothing internal.
+   */
+  errorInterrupted: string;
+  /**
+   * R11, code TURN_INTERRUPTED when the cut-off turn showed a tool row: the
+   * same cut, plus a check, because a retry is a new turn whose agent does not
+   * see which tools already ran, and a tool may have changed something outside
+   * the conversation. It outranks a verbatim source message (the sender cannot
+   * know which rows the reader was shown); a host's `copyByCode` still wins.
+   */
+  errorInterruptedAfterTools: string;
 
   /** R3/R4. */
   toolGroup: (count: number) => string;
@@ -546,6 +561,9 @@ export const defaultChatStrings: ChatStrings = {
   errorDraining: "This agent is restarting. Please try again in a moment.",
   errorWakeTimedOut: WAKE_TIMED_OUT_MESSAGE,
   errorSessionBusy: "The agent is still answering a message. Try again in a few seconds.",
+  errorInterrupted: "This reply was cut off before it finished. Please try again.",
+  errorInterruptedAfterTools:
+    "This reply was cut off before it finished. Some tools above may already have run, so check them before you try again.",
   errorInvalid: "The app sent a request the agent couldn't read.",
   errorPartsUnsupported: "This agent can't read this attachment yet. Send your message without it.",
   errorPartsInvalid: "That attachment can't be sent. Try a smaller file, fewer at a time, or a JPEG, PNG, GIF or WebP image.",
