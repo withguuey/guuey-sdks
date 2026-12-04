@@ -82,9 +82,7 @@
     "threadId": "thr_01J8ZK3Q9X",
     "turnId": "cm_v2_0004",
     "metadata": {
-      "guuey/tapLabels": [
-        "Compare plans"
-      ]
+      "guuey/tapLabels": ["Compare plans"]
     },
     "kind": "start",
     "messages": [
@@ -140,5 +138,27 @@
         }
       ]
     }
+  },
+  {
+    "protocol": "agjson",
+    "version": "1.0.0-draft.8",
+    "threadId": "thr_01J8ZK3Q9X",
+    "turnId": "cm_v2_0005",
+    "metadata": {
+      "guuey/clientVersion": "0.39.0"
+    },
+    "kind": "start",
+    "messages": [
+      {
+        "id": "cm_v2_0005",
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "What are your opening hours?"
+          }
+        ]
+      }
+    ]
   }
 ]

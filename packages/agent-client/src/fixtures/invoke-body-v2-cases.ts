@@ -52,4 +52,14 @@ export const INVOKE_BODY_V2_CASES: ReadonlyArray<{ name: string; why: string; in
       tapLabels: ["Compare plans"],
     },
   },
+  {
+    name: "client-version",
+    why: "every turn names the client's own published version (guuey#4289) as guuey/clientVersion; a runtime that predates the key ignores it",
+    input: {
+      text: "What are your opening hours?",
+      threadId: "thr_01J8ZK3Q9X",
+      clientMessageId: "cm_v2_0005",
+      clientVersion: "0.39.0",
+    },
+  },
 ];

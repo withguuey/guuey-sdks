@@ -29,6 +29,7 @@ import { A2UI_GUUEY_CATALOG_ID, JSON_RENDER_CATALOG_ID } from "./catalogs.js";
 import { invokeTurn, toInvokeUrl, type InvokeTurnEvent } from "./invoke-turn.js";
 import { buildInvokeBody, type InvokeBody } from "./invoke-body.js";
 import { buildInvokeBodyV2, isRequestShapeRefusal, type InvokeBodyV2 } from "./invoke-body-v2.js";
+import { AGENT_CLIENT_VERSION } from "./client-version.js";
 import { countPartKinds, partsAcknowledged } from "./parts-ack.js";
 import { AgentResponseError } from "./errors.js";
 import { withActivityObserver } from "./transport.js";
@@ -1178,6 +1179,7 @@ export function useAgentInvoke(opts: UseAgentInvokeOptions): UseAgentInvokeRetur
                 ...(mode !== undefined ? { mode } : {}),
                 ...(tapLabels !== undefined ? { tapLabels } : {}),
                 ...(inputKind !== undefined ? { inputKind } : {}),
+                clientVersion: AGENT_CLIENT_VERSION,
               })
             : buildInvokeBody({
                 input: turnInput,
@@ -1190,6 +1192,7 @@ export function useAgentInvoke(opts: UseAgentInvokeOptions): UseAgentInvokeRetur
                 ...(attachments.length > 0 ? { attachments } : {}),
                 ...(inputKind !== undefined ? { inputKind } : {}),
                 ...(turnContext !== undefined ? { turnContext } : {}),
+                clientVersion: AGENT_CLIENT_VERSION,
               });
         // The shape this turn's body actually went in: the W1 fallback moves it to 1.
         let sentShape: RequestShape = shape;

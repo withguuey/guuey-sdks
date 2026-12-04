@@ -167,4 +167,15 @@ export const WIDGET_INVOKE_BODY_CASES: ReadonlyArray<{ name: string; why: string
       pageContext: { hostOrigin: "https://customer.example" },
     },
   },
+  {
+    name: "client-version",
+    why: "every turn names the client's own published version (guuey#4289) as a top-level clientVersion, in the body and never a header (an older Router's CORS preflight would refuse a new header); a runtime that predates it ignores the key, since the parse picks named fields",
+    input: {
+      input: "What are your opening hours?",
+      threadId: "thr_01J8ZK3Q9X",
+      clientMessageId: "cm_0011",
+      pageContext: { hostOrigin: "https://customer.example" },
+      clientVersion: "0.39.0",
+    },
+  },
 ];

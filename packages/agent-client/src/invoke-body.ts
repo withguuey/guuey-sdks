@@ -70,6 +70,11 @@ export interface InvokeBodyInput {
    * runtime that predates it ignores the key.
    */
   turnContext?: readonly TurnContextBlock[];
+  /**
+   * This client's own published version (guuey#4289), so a runtime can tell an older client from a newer one. The hook
+   * passes the package's own; a runtime that predates it ignores the key (the parse picks named fields).
+   */
+  clientVersion?: string;
 }
 
 /** The wire body, exactly as sent. */
@@ -84,6 +89,7 @@ export interface InvokeBody {
   attachments?: readonly TurnAttachment[];
   inputKind?: InputKind;
   turnContext?: readonly TurnContextBlock[];
+  clientVersion?: string;
 }
 
 export function buildInvokeBody(i: InvokeBodyInput): InvokeBody {
@@ -113,5 +119,7 @@ export function buildInvokeBody(i: InvokeBodyInput): InvokeBody {
     // The message's context, last: carriage only, the runtime judges it. Shape 2
     // carries the same blocks as `run.context`.
     ...(i.turnContext !== undefined && i.turnContext.length > 0 ? { turnContext: i.turnContext } : {}),
+    // guuey#4289: the client's own version, last: carriage only, never authority.
+    ...(i.clientVersion !== undefined ? { clientVersion: i.clientVersion } : {}),
   };
 }

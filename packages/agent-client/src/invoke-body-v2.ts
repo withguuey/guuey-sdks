@@ -36,6 +36,8 @@ export interface InvokeBodyV2Input {
   mode?: string;
   tapLabels?: TapLabels;
   inputKind?: InputKind;
+  /** This client's own published version (guuey#4289), as `guuey/clientVersion`. */
+  clientVersion?: string;
 }
 
 /** The start arm of `AgInput`: what this builder returns. */
@@ -62,6 +64,8 @@ export function buildInvokeBodyV2(i: InvokeBodyV2Input): InvokeBodyV2 {
     ...(i.tapLabels !== undefined ? { "guuey/tapLabels": [...i.tapLabels] } : {}),
     // A turn without words, as shape 1's rule: the kind rides only beside empty text.
     ...(i.inputKind !== undefined && i.text === "" ? { "guuey/inputKind": i.inputKind } : {}),
+    // guuey#4289: the client's own version, carriage only; a runtime that predates the key ignores it.
+    ...(i.clientVersion !== undefined ? { "guuey/clientVersion": i.clientVersion } : {}),
   };
   return {
     protocol: "agjson",
