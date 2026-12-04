@@ -13,6 +13,7 @@ import { useAgentInvoke } from "./useAgentInvoke.js";
 import { AGENT_ERROR_CODES } from "./error-codes.js";
 import { AgentResponseError } from "./errors.js";
 import type { AgentInvokeAdapters, InvokeRequest } from "./types.js";
+import { AGENT_CLIENT_VERSION } from "./client-version.js";
 
 function sse(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -79,6 +80,7 @@ describe("useAgentInvoke — a Retry replaces its failed row (guuey#2608)", () =
       version: AGJSON_VERSION,
       threadId: "",
       turnId: "cmid-2",
+      metadata: { "guuey/clientVersion": AGENT_CLIENT_VERSION },
       kind: "start",
       messages: [{ id: "cmid-2", role: "user", content: [{ type: "text", text: "hello" }] }],
     });

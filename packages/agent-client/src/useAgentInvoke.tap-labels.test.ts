@@ -12,6 +12,7 @@ import { renderHook, act, waitFor } from "@testing-library/react";
 import { AGJSON_VERSION } from "@silverprotocol/core";
 import { useAgentInvoke } from "./useAgentInvoke.js";
 import type { AgentInvokeAdapters, InvokeRequest } from "./types.js";
+import { AGENT_CLIENT_VERSION } from "./client-version.js";
 
 const DIRECTIVE = '<ggui_directive kind="user-action">\n  <session_id>render_s1</session_id>\n</ggui_directive>';
 
@@ -80,6 +81,7 @@ describe("useAgentInvoke — a tap's labels ride the send (guuey#2031)", () => {
       version: AGJSON_VERSION,
       threadId: "",
       turnId: "cmid-1",
+      metadata: { "guuey/clientVersion": AGENT_CLIENT_VERSION },
       kind: "start",
       messages: [{ id: "cmid-1", role: "user", content: [{ type: "text", text: "hello" }] }],
     });

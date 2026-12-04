@@ -15,6 +15,7 @@ import { AGENT_ERROR_CODES, CLIENT_ERROR_CODES } from "./error-codes.js";
 import { AgentResponseError, agentResponseErrorFrom } from "./errors.js";
 import type { UserPartCandidate } from "./user-parts.js";
 import type { AgentInvokeAdapters, InvokeRequest } from "./types.js";
+import { AGENT_CLIENT_VERSION } from "./client-version.js";
 
 function sse(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -114,7 +115,7 @@ describe("useAgentInvoke — W1, the one fallback", () => {
     });
     expect(bodies.map(shapeOf)).toEqual([2, 1]);
     expect(bodies.map(turnIdOf)).toEqual(["cmid-1", "cmid-1"]);
-    expect(bodies[1]).toEqual({ input: "hello", clientMessageId: "cmid-1" });
+    expect(bodies[1]).toEqual({ input: "hello", clientMessageId: "cmid-1", clientVersion: AGENT_CLIENT_VERSION });
     expect(result.current.errorCode).toBeNull();
     expect(result.current.error).toBeNull();
     expect(result.current.sendStates).toEqual({});
@@ -124,7 +125,7 @@ describe("useAgentInvoke — W1, the one fallback", () => {
       await result.current.send("again");
     });
     expect(bodies.map(shapeOf)).toEqual([2, 1, 1]);
-    expect(bodies[2]).toEqual({ input: "again", threadId: "t-1", clientMessageId: "cmid-2" });
+    expect(bodies[2]).toEqual({ input: "again", threadId: "t-1", clientMessageId: "cmid-2", clientVersion: AGENT_CLIENT_VERSION });
     unmount();
   });
 
@@ -425,7 +426,7 @@ describe("useAgentInvoke — parts in shape 2: the runtime's acknowledgement is 
     await act(async () => {
       await result.current.send("which plan?", { turnContext });
     });
-    expect(bodies[2]).toEqual({ input: "which plan?", clientMessageId: "cmid-2", turnContext });
+    expect(bodies[2]).toEqual({ input: "which plan?", clientMessageId: "cmid-2", turnContext, clientVersion: AGENT_CLIENT_VERSION });
     unmount();
   });
 

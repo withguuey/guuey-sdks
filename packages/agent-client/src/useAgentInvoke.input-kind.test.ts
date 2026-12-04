@@ -13,6 +13,7 @@ import { useAgentInvoke } from "./useAgentInvoke.js";
 import { AGENT_ERROR_CODES, CLIENT_ERROR_CODES } from "./error-codes.js";
 import { AgentResponseError } from "./errors.js";
 import type { AgentInvokeAdapters, InvokeRequest } from "./types.js";
+import { AGENT_CLIENT_VERSION } from "./client-version.js";
 
 function sse(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -75,7 +76,7 @@ describe("useAgentInvoke — a turn without words (guuey#2549)", () => {
       version: AGJSON_VERSION,
       threadId: "",
       turnId: "cmid-1",
-      metadata: { "guuey/inputKind": "context-only" },
+      metadata: { "guuey/inputKind": "context-only", "guuey/clientVersion": AGENT_CLIENT_VERSION },
       kind: "start",
       messages: [{ id: "cmid-1", role: "user", content: [] }],
     });
@@ -107,7 +108,7 @@ describe("useAgentInvoke — a turn without words (guuey#2549)", () => {
     expect(result.current.errorCode).toBe(CLIENT_ERROR_CODES.INPUT_KIND_NOT_ADVERTISED);
     expect(result.current.error).toBe("input: non-empty string required");
     expect(result.current.sendStates).toEqual({ "cmid-2": "failed" });
-    expect(bodies[2]).toEqual({ input: "", threadId: "t-1", clientMessageId: "cmid-2", inputKind: "context-only" });
+    expect(bodies[2]).toEqual({ input: "", threadId: "t-1", clientMessageId: "cmid-2", inputKind: "context-only", clientVersion: AGENT_CLIENT_VERSION });
     expect(result.current.acceptedInputKinds).toEqual([]);
     unmount();
   });
@@ -170,7 +171,9 @@ describe("useAgentInvoke — a turn without words (guuey#2549)", () => {
       await result.current.send("what is this?", { inputKind: "context-only" });
     });
     expect(bodies[0]).toMatchObject({ messages: [{ content: [{ type: "text", text: "what is this?" }] }] });
-    expect(bodies[0]).not.toHaveProperty("metadata");
+    // The kind rides nowhere: the metadata carries only the client's own version (guuey#4289).
+    expect(bodies[0]).toMatchObject({ metadata: { "guuey/clientVersion": AGENT_CLIENT_VERSION } });
+    expect(bodies[0]).not.toHaveProperty(["metadata", "guuey/inputKind"]);
     expect(result.current.messages[0]?.inputKind).toBeUndefined();
     unmount();
   });

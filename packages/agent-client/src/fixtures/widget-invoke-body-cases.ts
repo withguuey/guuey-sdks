@@ -174,6 +174,7 @@ export const WIDGET_INVOKE_BODY_CASES: ReadonlyArray<{ name: string; why: string
       input: "What are your opening hours?",
       threadId: "thr_01J8ZK3Q9X",
       clientMessageId: "cm_0011",
+      capabilities: { hitl: { ask: true, grantModes: true }, uiResources: { viewMessageTurns: true } },
       pageContext: { hostOrigin: "https://customer.example" },
       clientVersion: "0.39.0",
     },

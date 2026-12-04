@@ -13,6 +13,7 @@ import { AGENT_ERROR_CODES, CLIENT_ERROR_CODES } from "./error-codes.js";
 import { AgentResponseError } from "./errors.js";
 import type { UserPartCandidate } from "./user-parts.js";
 import type { AgentInvokeAdapters, InvokeRequest } from "./types.js";
+import { AGENT_CLIENT_VERSION } from "./client-version.js";
 
 const PNG_DATA = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 const PNG: UserPartCandidate = { type: "image", source: { type: "base64", mediaType: "image/png", data: PNG_DATA } };
@@ -149,6 +150,7 @@ describe("useAgentInvoke — parts on a runtime that parses shape 1 only", () =>
       input: "make flashcards",
       clientMessageId: "cmid-1",
       attachments: [{ kind: "inline", mimeType: "image/png", data: PNG_DATA }],
+      clientVersion: AGENT_CLIENT_VERSION,
     });
     expect(result.current.errorCode).toBeNull();
     expect(result.current.messages.at(-1)).toEqual({ role: "assistant", text: "Here are your flashcards." });

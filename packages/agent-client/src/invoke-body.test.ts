@@ -86,7 +86,7 @@ describe("the widget's canonical bodies are pinned as the fixture (guuey#1213)",
     expect(onDisk).toBe(`${JSON.stringify(expected, null, 2)}\n`);
   });
 
-  it("the case list covers the shapes the widget actually sends: init-origin-only, a full page block, a page block without context, a mode pin, the SDK minimum, a card tap with its labels, a turn with an image, a turn with an image by link, a turn without words, an A2UI action turn, and the A2UI catalogs advertisement", () => {
+  it("the case list covers the shapes the widget actually sends: init-origin-only, a full page block, a page block without context, a mode pin, the SDK minimum, a card tap with its labels, a turn with an image, a turn with an image by link, a turn without words, an A2UI action turn, the A2UI catalogs advertisement, and the client's own version", () => {
     const names = WIDGET_INVOKE_BODY_CASES.map((c) => c.name);
     expect(names).toEqual([
       "session-open-init-origin",
@@ -100,6 +100,7 @@ describe("the widget's canonical bodies are pinned as the fixture (guuey#1213)",
       "turn-context-only",
       "a2ui-action-turn",
       "capabilities-a2ui-catalogs",
+      "client-version",
     ]);
     const withPath = WIDGET_INVOKE_BODY_CASES.filter((c) => c.input.pageContext?.path !== undefined);
     // Every path-bearing block the widget builds also carries title + hostOrigin (WidgetChat's onPage).
