@@ -178,3 +178,8 @@ overrides:
   # vitest 4.1.12 lifts @vitest/mocker; the @vitest/* family moves with it.
   "vite@7": ^7.3.7
   "vitest@4": ^4.1.12
+  # ws GHSA-37g9-w4hg-h9qr and cross-spawn GHSA-ghv9-86vm-4v8m: see the root pnpm-workspace.yaml comment (own
+  # lockfile, same three exact values; the CLI's ws edge must resolve identically in both locks).
+  "ws@8": 8.23.0
+  "ws@7": 7.5.14
+  "cross-spawn@7": 7.1.0
