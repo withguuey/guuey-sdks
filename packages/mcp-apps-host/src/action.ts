@@ -12,6 +12,7 @@
  *    upstream answer is wire data — every content arm is re-checked before
  *    it crosses into the sandbox.
  */
+import { isObjectRecord } from "./object-record.js";
 
 /** The wire arms a relay hands back to the sandbox — re-narrowed, never trusted. */
 export type McpToolCallContent =
@@ -117,10 +118,6 @@ export const MAX_UI_TELEMETRY_EVENTS = 40;
 const RENDER_SESSION_ID_RE = /^render_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SUBSCRIBE_TRANSPORT_KINDS: ReadonlySet<string> = new Set(["ws", "sse", "polling"]);
 
-function isPlainObject(value: unknown): value is { [key: string]: unknown } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function hasExactlyKeys(value: { [key: string]: unknown }, keys: readonly string[]): boolean {
   const own = Object.keys(value);
   return own.length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(value, k));
@@ -146,7 +143,7 @@ function telemetryDetailAdmitted(rule: UiTelemetryDetailRule, detail: unknown): 
     case "boot-path": {
       const v = parsedJson(detail);
       return (
-        isPlainObject(v) &&
+        isObjectRecord(v) &&
         hasExactlyKeys(v, ["hasStaticContent", "hasLiveTrio", "bridgeCapable"]) &&
         typeof v["hasStaticContent"] === "boolean" &&
         typeof v["hasLiveTrio"] === "boolean" &&
@@ -156,7 +153,7 @@ function telemetryDetailAdmitted(rule: UiTelemetryDetailRule, detail: unknown): 
     case "subscribe": {
       const v = parsedJson(detail);
       return (
-        isPlainObject(v) &&
+        isObjectRecord(v) &&
         hasExactlyKeys(v, ["kind", "hasAck"]) &&
         typeof v["kind"] === "string" &&
         SUBSCRIBE_TRANSPORT_KINDS.has(v["kind"]) &&
@@ -168,7 +165,7 @@ function telemetryDetailAdmitted(rule: UiTelemetryDetailRule, detail: unknown): 
 
 /** One event the host will relay: its keys are exactly `at`, `kind` and an admitted `detail`. */
 function admittedTelemetryEvent(event: unknown): McpToolStructuredContent | undefined {
-  if (!isPlainObject(event)) return undefined;
+  if (!isObjectRecord(event)) return undefined;
   if (Object.keys(event).some((k) => k !== "at" && k !== "kind" && k !== "detail")) return undefined;
   const at = event["at"];
   if (typeof at !== "number" || !Number.isFinite(at) || at < 0) return undefined;
@@ -315,12 +312,8 @@ export function unavailableToolCallResult(): McpToolCallResult {
   };
 }
 
-function isJsonObjectLike(value: unknown): value is McpToolStructuredContent {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function asContentArm(value: unknown): McpToolCallContent | undefined {
-  if (!isJsonObjectLike(value)) return undefined;
+  if (!isObjectRecord(value)) return undefined;
   const type = value["type"];
   if (type === "text" && typeof value["text"] === "string") {
     return { type: "text", text: value["text"] };
@@ -332,7 +325,7 @@ function asContentArm(value: unknown): McpToolCallContent | undefined {
   ) {
     return { type: "image", data: value["data"], mimeType: value["mimeType"] };
   }
-  if (type === "resource" && isJsonObjectLike(value["resource"])) {
+  if (type === "resource" && isObjectRecord(value["resource"])) {
     const res = value["resource"];
     if (typeof res["uri"] !== "string") return undefined;
     const mimeType =
@@ -353,7 +346,7 @@ function asContentArm(value: unknown): McpToolCallContent | undefined {
  * is not result-shaped at all is `undefined` (the relay answers in-band).
  */
 export function asToolCallResult(value: unknown): McpToolCallResult | undefined {
-  if (!isJsonObjectLike(value)) return undefined;
+  if (!isObjectRecord(value)) return undefined;
   const rawContent = value["content"];
   if (!Array.isArray(rawContent)) return undefined;
   const content: McpToolCallContent[] = [];
@@ -364,7 +357,7 @@ export function asToolCallResult(value: unknown): McpToolCallResult | undefined 
   return {
     content,
     ...(value["isError"] === true ? { isError: true } : {}),
-    ...(isJsonObjectLike(value["structuredContent"])
+    ...(isObjectRecord(value["structuredContent"])
       ? { structuredContent: value["structuredContent"] }
       : {}),
   };

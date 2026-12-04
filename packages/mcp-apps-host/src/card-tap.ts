@@ -34,6 +34,7 @@ import {
 import { gguiRenderSessionId, type McpToolCallResult, type UiActionRequest } from "./action.js";
 import { latestPaintProps, QUICK_REPLY_INTENT, quickReplyLabel, type CardProps, type PaintPart } from "./paint-props.js";
 import { tapText } from "./tap-labels.js";
+import { isObjectRecord } from "./object-record.js";
 
 /** The one runtime tool that carries a user gesture. */
 const SUBMIT_ACTION_TOOL = "ggui_runtime_submit_action";
@@ -48,10 +49,6 @@ export interface SubmitActionTap {
   intent: string;
   /** `actionData.id` when the dispatch carries a string one (a chip does); `null` for anything else. */
   dataId: string | null;
-}
-
-function isObject(value: unknown): value is { readonly [key: string]: unknown } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -70,7 +67,7 @@ export function readSubmitActionTap(request: UiActionRequest): SubmitActionTap |
   if (!isGguiSubmitActionInput(args) || !isGguiSubmitDispatchInput(args)) return null;
   if (args.sessionId !== renderSessionId) return null;
   const data = args.payload.actionData;
-  const dataId = isObject(data) && typeof data["id"] === "string" ? data["id"] : null;
+  const dataId = isObjectRecord(data) && typeof data["id"] === "string" ? data["id"] : null;
   return { renderSessionId, actionId: args.actionId, intent: args.payload.intent, dataId };
 }
 
@@ -90,9 +87,9 @@ export function readUserActionMeta(
   const content = params["content"];
   if (!Array.isArray(content)) return null;
   const first: unknown = content[0];
-  if (!isObject(first) || !isObject(first["_meta"])) return null;
+  if (!isObjectRecord(first) || !isObjectRecord(first["_meta"])) return null;
   const meta = first["_meta"]["ai.ggui/userAction"];
-  if (!isObject(meta) || meta["kind"] !== "user-action") return null;
+  if (!isObjectRecord(meta) || meta["kind"] !== "user-action") return null;
   const actionId = meta["actionId"];
   const sessionId = meta["sessionId"];
   if (typeof actionId !== "string" || actionId === "" || typeof sessionId !== "string" || sessionId === "") return null;
@@ -145,7 +142,7 @@ function parsedJsonObject(text: string): { readonly [key: string]: unknown } | n
   } catch {
     return null;
   }
-  return isObject(parsed) ? parsed : null;
+  return isObjectRecord(parsed) ? parsed : null;
 }
 
 /** A mounted card's own props, keyed by the render session its own locator names; its document names the same one (see `mountedCardProps`). */

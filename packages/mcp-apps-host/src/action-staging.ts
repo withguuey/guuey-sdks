@@ -22,6 +22,7 @@
  */
 import { UI_SEMANTIC_ACTION_TOOLS, type McpToolCallResult, type McpToolStructuredContent } from "./action.js";
 import type { UiActionRequest } from "./action.js";
+import { isObjectRecord } from "./object-record.js";
 
 /** The staged-acceptance notice a view receives instead of a relay answer. */
 export const ACTION_STAGED_MSG = "Queued — press Send to continue.";
@@ -57,11 +58,6 @@ function humanizeActionName(name: string): string {
   return words.length === 0 ? name : words[0].toUpperCase() + words.slice(1);
 }
 
-/** The protocol-open wire shape — same guard idiom as action.ts's. */
-function isStructuredArgs(value: unknown): value is McpToolStructuredContent {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function projectAction(name: string, args: unknown): string | null {
   const title = humanizeActionName(name);
   if (args === undefined || args === null) return title;
@@ -93,7 +89,7 @@ function projectAction(name: string, args: unknown): string | null {
  */
 export function stagedActionText(name: string, args: unknown): string | null {
   if (UI_SEMANTIC_ACTION_TOOLS.has(name)) {
-    if (!isStructuredArgs(args)) return null;
+    if (!isObjectRecord(args)) return null;
     const actionId = args["actionId"];
     if (typeof actionId !== "string" || actionId.length === 0) return null;
     const rest: McpToolStructuredContent = {};

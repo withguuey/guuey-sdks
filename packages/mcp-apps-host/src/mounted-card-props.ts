@@ -32,10 +32,7 @@ import { gguiRenderSessionId } from "./action.js";
 import type { ResolvedViewMount } from "./card-mount.js";
 import type { MountedCardProps } from "./card-tap.js";
 import { viewDocumentHtml } from "./view-host.js";
-
-function isObject(value: unknown): value is { readonly [key: string]: unknown } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { isObjectRecord } from "./object-record.js";
 
 /**
  * The render session and props a mounted card's shell declares, or `undefined`
@@ -50,9 +47,9 @@ export function mountedCardProps(mount: ResolvedViewMount): MountedCardProps | u
   const html = viewDocumentHtml(mount.resource);
   if (html === undefined) return undefined;
   const envelope: unknown = readGguiShellEnvelope(html);
-  if (!isObject(envelope)) return undefined;
+  if (!isObjectRecord(envelope)) return undefined;
   const slice = envelope[MCP_APP_AI_GGUI_RENDER_META_KEY];
-  if (!isObject(slice)) return undefined;
+  if (!isObjectRecord(slice)) return undefined;
   const propsJson = slice["propsJson"];
   if (slice["sessionId"] !== ownSession || typeof propsJson !== "string") return undefined;
   let props: unknown;
@@ -62,5 +59,5 @@ export function mountedCardProps(mount: ResolvedViewMount): MountedCardProps | u
     // A slice whose propsJson does not parse names no props: no base, so the continuation copy.
     return undefined;
   }
-  return isObject(props) ? { sessionId: ownSession, props } : undefined;
+  return isObjectRecord(props) ? { sessionId: ownSession, props } : undefined;
 }

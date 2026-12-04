@@ -51,6 +51,7 @@ import { isMcpAppDismissMessage, type McpAppDismissReason } from "@ggui-ai/proto
 import type { McpToolCallResult, McpToolStructuredContent } from "./action.js";
 import type { McpResourceReadResult } from "./reader.js";
 import type { ViewToolData } from "./tool-data.js";
+import { isObjectRecord } from "./object-record.js";
 
 /**
  * The host identity in the initialize result — structurally the spec's
@@ -340,11 +341,6 @@ interface InboundEnvelope {
   params?: { [key: string]: unknown };
 }
 
-/** Plain-object narrowing, same idiom as `action.ts`'s `isJsonObjectLike`. */
-function isPlainObject(value: unknown): value is { [key: string]: unknown } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /**
  * Narrow untrusted postMessage data to a JSON-RPC envelope this host could
  * answer. Anything else — other windows' chatter, the view's own non-RPC
@@ -352,7 +348,7 @@ function isPlainObject(value: unknown): value is { [key: string]: unknown } {
  * `message` listener hears the whole page.
  */
 function asInboundEnvelope(data: unknown): InboundEnvelope | undefined {
-  if (!isPlainObject(data)) return undefined;
+  if (!isObjectRecord(data)) return undefined;
   if (data["jsonrpc"] !== "2.0") return undefined;
   const method = data["method"];
   if (typeof method !== "string") return undefined;
@@ -361,7 +357,7 @@ function asInboundEnvelope(data: unknown): InboundEnvelope | undefined {
   return {
     ...(typeof id === "number" || typeof id === "string" ? { id } : {}),
     method,
-    ...(isPlainObject(params) ? { params } : {}),
+    ...(isObjectRecord(params) ? { params } : {}),
   };
 }
 
@@ -521,8 +517,8 @@ export function viewHostReceive(
             kind: "relay-tool-call",
             id: req.id,
             name,
-            ...(isPlainObject(args) ? { arguments: args } : {}),
-            ...(isPlainObject(meta) ? { meta } : {}),
+            ...(isObjectRecord(args) ? { arguments: args } : {}),
+            ...(isObjectRecord(meta) ? { meta } : {}),
           },
         ],
       };
@@ -535,7 +531,7 @@ export function viewHostReceive(
     // params to the sink as an effect. Producers fire-and-forget this
     // method (ggui swallows failures), but answering honestly keeps any
     // strict producer green — and the sink gets the snapshot either way.
-    const params = isPlainObject(req.params) ? req.params : {};
+    const params = isObjectRecord(req.params) ? req.params : {};
     return {
       state,
       effects: [
@@ -550,7 +546,7 @@ export function viewHostReceive(
     // http/https only. A refusal is in-band (-32602 naming the policy) and
     // emits NO effect — no silent arbitrary-scheme opens, and the view
     // learns honestly instead of wondering.
-    const params = isPlainObject(req.params) ? req.params : {};
+    const params = isObjectRecord(req.params) ? req.params : {};
     const url = typeof params.url === "string" ? params.url : null;
     let allowed = false;
     if (url !== null) {
@@ -592,7 +588,7 @@ export function viewHostReceive(
   }
 
   if (req.method === MESSAGE_METHOD_LOCAL && behavior.messageSink) {
-    const params = isPlainObject(req.params) ? req.params : {};
+    const params = isObjectRecord(req.params) ? req.params : {};
     if (behavior.messageAnswer === "on-delivery") {
       // guuey#1706: no pre-answer. The host posts the answer from the sink's
       // delivery outcome — `{}` once the message became a turn, `{ isError: true }`

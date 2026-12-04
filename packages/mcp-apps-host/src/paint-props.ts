@@ -34,6 +34,7 @@
  *
  * Protocol-free: this module rides the `./narrowing` subpath.
  */
+import { isObjectRecord } from "./object-record.js";
 
 /**
  * One tool part, as the fold's blocks and a stored message's parts both carry
@@ -68,10 +69,6 @@ export interface LatestPaint {
   renderCallId: string | null;
 }
 
-function isObject(value: unknown): value is { readonly [key: string]: unknown } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function ownMember(object: CardProps, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(object, key) ? object[key] : undefined;
 }
@@ -93,12 +90,12 @@ function mergePatch(target: CardProps | undefined, patch: CardProps): CardProps 
   }
   for (const [key, value] of Object.entries(patch)) {
     if (value === null) continue;
-    if (!isObject(value)) {
+    if (!isObjectRecord(value)) {
       entries.push([key, value]);
       continue;
     }
     const prior = target === undefined ? undefined : ownMember(target, key);
-    entries.push([key, mergePatch(isObject(prior) ? prior : undefined, value)]);
+    entries.push([key, mergePatch(isObjectRecord(prior) ? prior : undefined, value)]);
   }
   return Object.fromEntries(entries);
 }
@@ -118,7 +115,7 @@ function resultFailed(part: PaintPart): boolean {
 
 function renderSessionOf(part: PaintPart): string | undefined {
   for (const data of [part.uiData, part.structuredContent]) {
-    if (isObject(data) && typeof data["sessionId"] === "string") return data["sessionId"];
+    if (isObjectRecord(data) && typeof data["sessionId"] === "string") return data["sessionId"];
   }
   return undefined;
 }
@@ -146,10 +143,10 @@ export function latestPaintProps(
   for (const part of parts) {
     const id = part.toolCallId;
     const input = part.input;
-    if (part.type !== "tool-call" || typeof id !== "string" || !isObject(input)) continue;
+    if (part.type !== "tool-call" || typeof id !== "string" || !isObjectRecord(input)) continue;
     if (base === undefined && renderCallIds.has(id) && isGguiTool(part.name, "ggui_render")) {
       const next = input["props"];
-      if (!isObject(next)) continue;
+      if (!isObjectRecord(next)) continue;
       props = next;
       paint = "render";
       renderCallId = id;
@@ -159,8 +156,8 @@ export function latestPaintProps(
     if (repaint === undefined || input["sessionId"] !== sessionId || failedCallIds.has(id)) continue;
     const replaced = input["kind"] === "replace" ? input["props"] : undefined;
     const patch = input["kind"] === "merge" ? input["patch"] : undefined;
-    if (isObject(replaced)) props = replaced;
-    else if (isObject(patch)) props = mergePatch(props, patch);
+    if (isObjectRecord(replaced)) props = replaced;
+    else if (isObjectRecord(patch)) props = mergePatch(props, patch);
     else continue;
     paint = repaint;
   }
@@ -189,7 +186,7 @@ export function quickReplyLabel(props: CardProps | undefined, id: string): strin
   let label: string | null = null;
   let matches = 0;
   for (const reply of replies) {
-    if (!isObject(reply) || reply["id"] !== id) continue;
+    if (!isObjectRecord(reply) || reply["id"] !== id) continue;
     matches += 1;
     const text = reply["label"];
     label = typeof text === "string" ? text : null;
@@ -199,12 +196,12 @@ export function quickReplyLabel(props: CardProps | undefined, id: string): strin
 
 /** A stored message's parts (`{ content: [part, …] }` on a thread row), objects only. */
 export function paintPartsOfStored(content: unknown): PaintPart[] {
-  if (!isObject(content)) return [];
+  if (!isObjectRecord(content)) return [];
   const parts = content["content"];
   if (!Array.isArray(parts)) return [];
   const out: PaintPart[] = [];
   for (const part of parts) {
-    if (isObject(part) && typeof part["type"] === "string") out.push({ ...part, type: part["type"] });
+    if (isObjectRecord(part) && typeof part["type"] === "string") out.push({ ...part, type: part["type"] });
   }
   return out;
 }
