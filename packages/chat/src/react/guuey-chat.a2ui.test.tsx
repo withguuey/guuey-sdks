@@ -219,8 +219,11 @@ describe("<GuueyChat> sends an A2UI action through the composer's gate (guuey#23
     fireEvent.click(screen.getByRole("button", { name: "Place order" }));
     await waitFor(() => expect(t.bodies).toHaveLength(2));
     const body = t.bodies[1]!;
-    // A typed turn's body (spec §9.1): request shape 2's members, the thread and the capabilities; no new field.
-    expect(Object.keys(body).sort()).toEqual(["capabilities", "kind", "messages", "protocol", "threadId", "turnId", "version"]);
+    // A typed turn's body (spec §9.1): request shape 2's members, the thread and the capabilities; no new field. The
+    // metadata carries only the client's own version, which every turn sends (guuey#4289), never anything of the action.
+    expect(Object.keys(body).sort()).toEqual(["capabilities", "kind", "messages", "metadata", "protocol", "threadId", "turnId", "version"]);
+    const metadata = body["metadata"];
+    expect(metadata !== null && typeof metadata === "object" ? Object.keys(metadata) : metadata).toEqual(["guuey/clientVersion"]);
     expect(body["capabilities"]).toEqual(t.bodies[0]!["capabilities"]);
     const id = body["turnId"];
     expect(wordsOf(body)).toBe(
