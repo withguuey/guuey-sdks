@@ -13,34 +13,64 @@ import {
   type TitleWrite,
   type TitleWriteResult,
 } from "./title.js";
+import { TurnOwnerSupersededError } from "./turn-owner.js";
 import type {
+  ClaimTurnOwnerOutcome,
   ThreadClosure,
   ThreadMessageRow,
   ThreadPersistencePort,
   ThreadRow,
   ThreadSnapshotRow,
+  TurnOwner,
 } from "./rows.js";
 
 export class InMemoryThreadPersistence implements ThreadPersistencePort {
   readonly threads = new Map<string, ThreadRow>();
   readonly messages: ThreadMessageRow[] = [];
   readonly snapshots = new Map<string, ThreadSnapshotRow>();
+  /** Each thread's turn owner (the hosted binding's two owner attributes on the thread row); never deleted. */
+  readonly turnOwners = new Map<string, TurnOwner>();
+  readonly turnOwnerGuards = true as const;
+
+  async claimTurnOwner(threadId: string, owner: TurnOwner): Promise<ClaimTurnOwnerOutcome> {
+    const t = this.threads.get(threadId);
+    if (!t || threadClosure(t) !== undefined) return "gone";
+    const stored = this.turnOwners.get(threadId);
+    const claimable =
+      stored === undefined ||
+      stored.fenceSeq < owner.fenceSeq ||
+      (stored.fenceSeq === owner.fenceSeq && stored.executionId === owner.executionId);
+    if (!claimable) return "superseded";
+    this.turnOwners.set(threadId, { executionId: owner.executionId, fenceSeq: owner.fenceSeq });
+    return "claimed";
+  }
+
+  /** A guarded write's condition: the stored owner is exactly the guard (no guard = no condition). */
+  private assertOwner(threadId: string, guard: TurnOwner | undefined): void {
+    if (guard === undefined) return;
+    const stored = this.turnOwners.get(threadId);
+    if (stored === undefined || stored.executionId !== guard.executionId || stored.fenceSeq !== guard.fenceSeq) {
+      throw new TurnOwnerSupersededError(threadId);
+    }
+  }
 
   async getThread(threadId: string): Promise<ThreadRow | undefined> {
     return this.threads.get(threadId);
   }
 
-  async createThread(row: ThreadRow): Promise<void> {
+  async createThread(row: ThreadRow, owner?: TurnOwner): Promise<void> {
     if (this.threads.has(row.id)) {
       throw new Error(`createThread: thread ${row.id} already exists`);
     }
     this.threads.set(row.id, { ...row });
+    if (owner !== undefined) this.turnOwners.set(row.id, { executionId: owner.executionId, fenceSeq: owner.fenceSeq });
   }
 
-  async incrementSeq(threadId: string, preview: string | null, atIso: string): Promise<number> {
+  async incrementSeq(threadId: string, preview: string | null, atIso: string, guard?: TurnOwner): Promise<number> {
     const t = this.threads.get(threadId);
     if (!t) throw new Error(`incrementSeq: thread ${threadId} does not exist`);
     if (threadClosure(t) !== undefined) throw new ThreadClosedError(threadId);
+    this.assertOwner(threadId, guard);
     t.lastSeq += 1;
     t.lastMessageAt = atIso;
     t.updatedAt = atIso;
@@ -56,19 +86,21 @@ export class InMemoryThreadPersistence implements ThreadPersistencePort {
     return t.lastSeq;
   }
 
-  async closeThread(threadId: string, closure: ThreadClosure): Promise<"closed" | "already_closed"> {
+  async closeThread(threadId: string, closure: ThreadClosure, guard?: TurnOwner): Promise<"closed" | "already_closed"> {
     const t = this.threads.get(threadId);
     if (!t) throw new Error(`closeThread: thread ${threadId} does not exist`);
     if (threadClosure(t) !== undefined) return "already_closed";
+    this.assertOwner(threadId, guard);
     t.closedCode = closure.code;
     t.closedMessage = closure.message;
     t.closedAt = closure.at;
     return "closed";
   }
 
-  async writeTitle(threadId: string, write: TitleWrite): Promise<TitleWriteResult> {
+  async writeTitle(threadId: string, write: TitleWrite, guard?: TurnOwner): Promise<TitleWriteResult> {
     const t = this.threads.get(threadId);
     if (!t) return "refused";
+    this.assertOwner(threadId, guard);
     switch (write.kind) {
       case "claim": {
         if (!titleWritable(t) || (t.titleAttempts ?? 0) >= TITLE_MAX_ATTEMPTS) return "refused";
@@ -117,7 +149,8 @@ export class InMemoryThreadPersistence implements ThreadPersistencePort {
     }
   }
 
-  async putMessage(row: ThreadMessageRow): Promise<void> {
+  async putMessage(row: ThreadMessageRow, guard?: TurnOwner): Promise<void> {
+    this.assertOwner(row.threadId, guard);
     if (this.messages.some((m) => m.threadId === row.threadId && m.seq === row.seq)) {
       throw new Error(`putMessage: seq ${row.seq} already exists on ${row.threadId}`);
     }
@@ -145,7 +178,8 @@ export class InMemoryThreadPersistence implements ThreadPersistencePort {
     return this.snapshots.get(threadId);
   }
 
-  async putSnapshot(row: ThreadSnapshotRow): Promise<void> {
+  async putSnapshot(row: ThreadSnapshotRow, guard?: TurnOwner): Promise<void> {
+    this.assertOwner(row.threadId, guard);
     this.snapshots.set(row.threadId, { ...row });
   }
 }

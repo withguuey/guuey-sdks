@@ -331,6 +331,24 @@ export interface RowBudget {
 }
 
 /**
+ * The execution that may write a thread's rows (`turn-owner.ts`): an
+ * execution id plus a fence number that only grows. Stored on the thread row
+ * as `turnOwnerExecutionId` (string) and `turnOwnerFenceSeq` (number); a
+ * claim replaces it, nothing clears it.
+ */
+export interface TurnOwner {
+  readonly executionId: string;
+  readonly fenceSeq: number;
+}
+
+/**
+ * A claim's answer: `claimed` (the pair is now the owner, or already was),
+ * `superseded` (a newer fence, or the same fence under another execution,
+ * owns the thread; nothing changed), `gone` (no thread, or a closed one).
+ */
+export type ClaimTurnOwnerOutcome = "claimed" | "superseded" | "gone";
+
+/**
  * The only surface {@link ThreadStore} needs from a backing store. Keep
  * implementations honest with the contract suite in
  * `@guuey/threads/testing`.
@@ -344,10 +362,32 @@ export interface ThreadPersistencePort {
    * part. Absent: no bound, and rows are written exactly as mapped.
    */
   readonly rowBudget?: RowBudget;
+  /**
+   * Declared `true` by a binding that conditions a write on the `guard`
+   * argument below and implements {@link claimTurnOwner}. A guarded write
+   * lands only while the thread's stored owner is exactly the guard (both
+   * values), and otherwise rejects with `TurnOwnerSupersededError`; a write
+   * without a guard is never conditioned on the owner. Absent: the binding
+   * cannot guard, and `ThreadStore` refuses to claim or to make a guarded view
+   * over it (`TurnOwnerGuardUnsupportedError`), so a guard is never dropped
+   * silently by a binding that ignores the extra argument.
+   */
+  readonly turnOwnerGuards?: true;
+  /**
+   * Make `owner` the thread's turn owner in one conditional write: `claimed`
+   * when no owner is stored, the stored fence is lower, or the exact pair is
+   * stored (a replay); `superseded` for a higher stored fence, or the same
+   * fence under another execution id; `gone` for a missing or closed thread.
+   * Rejects on a store failure.
+   */
+  claimTurnOwner?(threadId: string, owner: TurnOwner): Promise<ClaimTurnOwnerOutcome>;
   /** Point-read a Thread by id; `undefined` when the row does not exist. */
   getThread(threadId: string): Promise<ThreadRow | undefined>;
-  /** Put a new Thread row (conditional create — must reject an existing id). */
-  createThread(row: ThreadRow): Promise<void>;
+  /**
+   * Put a new Thread row (conditional create — must reject an existing id).
+   * With `owner`, the row is born claimed by it, in the same write.
+   */
+  createThread(row: ThreadRow, owner?: TurnOwner): Promise<void>;
   /**
    * Atomically bump `lastSeq` (+ set `lastMessageAt`/`updatedAt`) on an
    * EXISTING Thread and return the NEW `lastSeq`. `preview: null`
@@ -357,7 +397,7 @@ export interface ThreadPersistencePort {
    * ({@link ThreadRow.closedAt}) it allocates nothing and rejects with
    * `ThreadClosedError`.
    */
-  incrementSeq(threadId: string, preview: string | null, atIso: string): Promise<number>;
+  incrementSeq(threadId: string, preview: string | null, atIso: string, guard?: TurnOwner): Promise<number>;
   /**
    * Close an EXISTING thread: write the three closure fields
    * ({@link ThreadRow.closedAt}) in one conditional update that holds only
@@ -366,7 +406,7 @@ export interface ThreadPersistencePort {
    * Optional: a binding without it cannot close a conversation
    * (`ThreadStore.closeThread` answers `unsupported`).
    */
-  closeThread?(threadId: string, closure: ThreadClosure): Promise<"closed" | "already_closed">;
+  closeThread?(threadId: string, closure: ThreadClosure, guard?: TurnOwner): Promise<"closed" | "already_closed">;
   /**
    * Apply one title write (guuey#2612, {@link TitleWrite} in `title.ts`) as ONE
    * conditional update of the title attributes and `updatedAt` — never
@@ -393,9 +433,9 @@ export interface ThreadPersistencePort {
    * Closed threads are titled like open ones. Optional: a binding without it
    * cannot title (`ThreadStore.writeTitle` answers `unsupported`).
    */
-  writeTitle?(threadId: string, write: TitleWrite): Promise<TitleWriteResult>;
+  writeTitle?(threadId: string, write: TitleWrite, guard?: TurnOwner): Promise<TitleWriteResult>;
   /** Put a ThreadMessage row (conditional — must reject a duplicate seq). */
-  putMessage(row: ThreadMessageRow): Promise<void>;
+  putMessage(row: ThreadMessageRow, guard?: TurnOwner): Promise<void>;
   /** Up to `limit` most-recent messages for a thread, returned seq-ASCending. */
   listRecentMessages(threadId: string, limit: number): Promise<ThreadMessageRow[]>;
   /** Existing message by (clientMessageId, threadId) for idempotency dedup. */
@@ -406,5 +446,5 @@ export interface ThreadPersistencePort {
   /** Point-read the thread's snapshot; undefined when none yet. */
   getSnapshot(threadId: string): Promise<ThreadSnapshotRow | undefined>;
   /** Upsert (full replace) the thread's snapshot row. */
-  putSnapshot(row: ThreadSnapshotRow): Promise<void>;
+  putSnapshot(row: ThreadSnapshotRow, guard?: TurnOwner): Promise<void>;
 }

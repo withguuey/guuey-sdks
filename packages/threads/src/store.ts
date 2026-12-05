@@ -47,7 +47,15 @@ import type {
   TurnOrigin,
   ClientClass,
   ThreadInputKind,
+  ClaimTurnOwnerOutcome,
+  TurnOwner,
 } from "./rows.js";
+import {
+  assertTurnOwner,
+  guardedThreadPersistence,
+  supportsTurnOwner,
+  TurnOwnerGuardUnsupportedError,
+} from "./turn-owner.js";
 
 /** Max history messages fed back as context — bounds latency on long threads. */
 const DEFAULT_HISTORY_LIMIT = 40;
@@ -259,6 +267,32 @@ interface PlannedRow {
 
 export class ThreadStore {
   constructor(private readonly db: ThreadPersistencePort) {}
+
+  /**
+   * Make `owner` the thread's turn owner ({@link ThreadPersistencePort.claimTurnOwner}):
+   * `claimed`, `superseded` or `gone`. Rejects with
+   * `TurnOwnerGuardUnsupportedError` on a binding that cannot guard its
+   * writes, and on a store failure.
+   */
+  async claimTurnOwner(threadId: string, owner: TurnOwner): Promise<ClaimTurnOwnerOutcome> {
+    assertTurnOwner(owner);
+    const claim = this.db.claimTurnOwner;
+    if (!supportsTurnOwner(this.db) || claim === undefined) throw new TurnOwnerGuardUnsupportedError(this.db.constructor.name);
+    return claim.call(this.db, threadId, owner);
+  }
+
+  /**
+   * A store whose every write carries `owner` as its guard: each lands only
+   * while the thread's stored owner is exactly `owner`, and otherwise rejects
+   * with `TurnOwnerSupersededError`; a thread it creates is born claimed by
+   * `owner`. A new view per pair. Throws `TurnOwnerGuardUnsupportedError` on
+   * a binding that cannot guard, so a guard is never dropped silently.
+   */
+  forTurnOwner(owner: TurnOwner): ThreadStore {
+    assertTurnOwner(owner);
+    if (!supportsTurnOwner(this.db)) throw new TurnOwnerGuardUnsupportedError(this.db.constructor.name);
+    return new ThreadStore(guardedThreadPersistence(this.db, owner));
+  }
 
   /**
    * Resolve the thread for this invoke:

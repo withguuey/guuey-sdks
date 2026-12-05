@@ -7,8 +7,10 @@
  */
 import { describe, expect, it } from "vitest";
 import type { JsonValue } from "@silverprotocol/core";
-import type { ThreadPersistencePort, ThreadRow } from "../rows.js";
+import type { ThreadMessageRow, ThreadPersistencePort, ThreadRow, ThreadSnapshotRow, TurnOwner } from "../rows.js";
 import { ThreadClosedError, threadClosure } from "../closed.js";
+import { TurnOwnerSupersededError } from "../turn-owner.js";
+import { ThreadStore } from "../store.js";
 import { DYNAMODB_ITEM_LIMIT_BYTES, DYNAMODB_ROW_BUDGET, dynamoItemBytes, dynamoNumberFits } from "../item-size.js";
 import { DEFAULT_THREAD_TITLE, TITLE_MAX_ATTEMPTS, TITLE_MAX_GENERATIONS, type TitleWrite } from "../title.js";
 
@@ -32,6 +34,14 @@ export interface ThreadPersistenceContractOptions {
    * answers, a set title wins, and the per-thread bounds hold.
    */
   canTitle?: boolean;
+  /**
+   * The binding declares `turnOwnerGuards` and implements `claimTurnOwner`:
+   * the suite then holds it to the turn-owner contract — the claim's three
+   * answers, a born-claimed create, every guarded write refused for a stale
+   * owner and landing for the current one, an unguarded write never
+   * conditioned, and an owner never cleared by any write.
+   */
+  canGuardTurnOwner?: boolean;
 }
 
 function threadRow(id: string): ThreadRow {
@@ -118,6 +128,10 @@ export function runThreadPersistenceContractSuite(
 
     if (options.canTitle === true) {
       describeTitleContract(make);
+    }
+
+    if (options.canGuardTurnOwner === true) {
+      describeTurnOwnerContract(make, options);
     }
 
     it("creates and point-reads a thread; unknown ids read undefined", async () => {
@@ -651,6 +665,338 @@ function describeTitleContract(make: () => Promise<ThreadPersistenceHarness>): v
   });
 }
 
+const EXEC_A = "exec-a";
+const EXEC_B = "exec-b";
+
+function textRow(threadId: string, seq: number, text: string = `m${seq}`): ThreadMessageRow {
+  return {
+    threadId,
+    seq,
+    userId: "g_contract",
+    clientMessageId: `c${seq}`,
+    at: `2026-08-07T00:00:0${seq % 10}.000Z`,
+    kind: "text",
+    authorRole: "user",
+    text,
+  };
+}
+
+function snapshotRow(threadId: string, step: number): ThreadSnapshotRow {
+  return {
+    threadId,
+    userId: "g_contract",
+    threadMemory: [],
+    workingState: { step },
+    updatedAt: `2026-08-07T00:00:0${step % 10}.000Z`,
+  };
+}
+
+/** The port's `claimTurnOwner`, required: a binding that claims `canGuardTurnOwner` must carry it. */
+function claimer(port: ThreadPersistencePort): (threadId: string, owner: TurnOwner) => ReturnType<NonNullable<ThreadPersistencePort["claimTurnOwner"]>> {
+  const claimTurnOwner = port.claimTurnOwner;
+  if (claimTurnOwner === undefined) throw new Error("a canGuardTurnOwner binding has no claimTurnOwner");
+  return (threadId, owner) => claimTurnOwner.call(port, threadId, owner);
+}
+
+/** What one guarded sink did to the thread, so a refused write can be shown to have changed nothing. */
+interface GuardedSink {
+  name: string;
+  write(port: ThreadPersistencePort, threadId: string, guard: TurnOwner | undefined): Promise<unknown>;
+  /** A read of what the write changes, equal before and after a refused write. */
+  observe(port: ThreadPersistencePort, threadId: string): Promise<unknown>;
+}
+
+const SINK_CLOSURE = { code: "app:CHAT_FULL", message: "This chat is full.", at: "2026-08-07T00:00:05.000Z" };
+
+function guardedSinks(options: ThreadPersistenceContractOptions): GuardedSink[] {
+  const sinks: GuardedSink[] = [
+    {
+      name: "incrementSeq",
+      write: (port, threadId, guard) => port.incrementSeq(threadId, "guarded", "2026-08-07T00:00:03.000Z", guard),
+      observe: async (port, threadId) => {
+        const t = await port.getThread(threadId);
+        return [t?.lastSeq, t?.lastMessagePreview];
+      },
+    },
+    {
+      name: "putMessage",
+      write: (port, threadId, guard) => port.putMessage(textRow(threadId, 7, "guarded"), guard),
+      observe: async (port, threadId) => (await port.listRecentMessages(threadId, 10)).map((m) => m.seq),
+    },
+    {
+      name: "putSnapshot",
+      write: (port, threadId, guard) => port.putSnapshot(snapshotRow(threadId, 9), guard),
+      observe: async (port, threadId) => (await port.getSnapshot(threadId))?.workingState,
+    },
+  ];
+  if (options.canClose === true) {
+    sinks.push({
+      name: "closeThread",
+      write: (port, threadId, guard) => {
+        const close = port.closeThread;
+        if (close === undefined) throw new Error("canClose binding has no closeThread");
+        return close.call(port, threadId, SINK_CLOSURE, guard);
+      },
+      observe: async (port, threadId) => {
+        const t = await port.getThread(threadId);
+        return t === undefined ? undefined : threadClosure(t);
+      },
+    });
+  }
+  if (options.canTitle === true) {
+    sinks.push({
+      name: "writeTitle",
+      write: (port, threadId, guard) => {
+        const write = port.writeTitle;
+        if (write === undefined) throw new Error("a canTitle binding has no writeTitle");
+        return write.call(port, threadId, setTitle("Guarded"), guard);
+      },
+      observe: async (port, threadId) => {
+        const t = await port.getThread(threadId);
+        return [t?.title, t?.titleSource];
+      },
+    });
+  }
+  return sinks;
+}
+
+/** The turn-owner contract: who may write a thread's rows, and what a stale writer gets. */
+function describeTurnOwnerContract(
+  make: () => Promise<ThreadPersistenceHarness>,
+  options: ThreadPersistenceContractOptions,
+): void {
+  const A1: TurnOwner = { executionId: EXEC_A, fenceSeq: 1 };
+  const B2: TurnOwner = { executionId: EXEC_B, fenceSeq: 2 };
+  const B1: TurnOwner = { executionId: EXEC_B, fenceSeq: 1 };
+
+  describe("turn owner (claimTurnOwner + guarded writes)", () => {
+    it("declares turnOwnerGuards and carries claimTurnOwner", async () => {
+      await withHarness(make, async (port) => {
+        expect(port.turnOwnerGuards).toBe(true);
+        expect(port.claimTurnOwner).toBeTypeOf("function");
+      });
+    });
+
+    it("claim: an unowned thread is claimed; a lower stored fence is claimed over", async () => {
+      await withHarness(make, async (port) => {
+        const claimOwner = claimer(port);
+        await port.createThread(threadRow("t1"));
+        expect(await claimOwner("t1", A1)).toBe("claimed");
+        expect(await claimOwner("t1", B2)).toBe("claimed");
+        // B2 now owns it: A1's guard is refused, B2's lands.
+        await expect(port.putMessage(textRow("t1", 1), A1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+        await port.putMessage(textRow("t1", 1), B2);
+      });
+    });
+
+    it("claim: a greater stored fence supersedes, and nothing changes", async () => {
+      await withHarness(make, async (port) => {
+        const claimOwner = claimer(port);
+        await port.createThread(threadRow("t1"));
+        expect(await claimOwner("t1", B2)).toBe("claimed");
+        expect(await claimOwner("t1", A1)).toBe("superseded");
+        await port.putMessage(textRow("t1", 1), B2);
+      });
+    });
+
+    it("claim: the same fence under another execution id supersedes, and nothing changes", async () => {
+      await withHarness(make, async (port) => {
+        const claimOwner = claimer(port);
+        await port.createThread(threadRow("t1"));
+        expect(await claimOwner("t1", A1)).toBe("claimed");
+        expect(await claimOwner("t1", B1)).toBe("superseded");
+        await expect(port.putMessage(textRow("t1", 1), B1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+        await port.putMessage(textRow("t1", 1), A1);
+      });
+    });
+
+    it("claim: the exact stored pair is a replay, claimed again", async () => {
+      await withHarness(make, async (port) => {
+        const claimOwner = claimer(port);
+        await port.createThread(threadRow("t1"));
+        expect(await claimOwner("t1", A1)).toBe("claimed");
+        expect(await claimOwner("t1", A1)).toBe("claimed");
+        await port.putMessage(textRow("t1", 1), A1);
+      });
+    });
+
+    it("claim: a missing thread is gone", async () => {
+      await withHarness(make, async (port) => {
+        expect(await claimer(port)("t-missing", A1)).toBe("gone");
+      });
+    });
+
+    if (options.canClose === true) {
+      it("claim: a closed thread is gone, whatever its owner", async () => {
+        await withHarness(make, async (port) => {
+          const claimOwner = claimer(port);
+          const close = port.closeThread;
+          if (close === undefined) throw new Error("canClose binding has no closeThread");
+          await port.createThread(threadRow("t1"));
+          await port.createThread(threadRow("t2"));
+          expect(await claimOwner("t2", A1)).toBe("claimed");
+          await close.call(port, "t1", SINK_CLOSURE);
+          await close.call(port, "t2", SINK_CLOSURE);
+          expect(await claimOwner("t1", A1)).toBe("gone");
+          expect(await claimOwner("t2", A1)).toBe("gone");
+          expect(await claimOwner("t2", B2)).toBe("gone");
+        });
+      });
+
+      it("a guarded incrementSeq on a closed thread rejects with ThreadClosedError, for the owner and a stale guard alike", async () => {
+        await withHarness(make, async (port) => {
+          const close = port.closeThread;
+          if (close === undefined) throw new Error("canClose binding has no closeThread");
+          await port.createThread(threadRow("t1"), A1);
+          await close.call(port, "t1", SINK_CLOSURE);
+          await expect(port.incrementSeq("t1", "x", "2026-08-07T00:00:06.000Z", A1)).rejects.toBeInstanceOf(ThreadClosedError);
+          await expect(port.incrementSeq("t1", "x", "2026-08-07T00:00:06.000Z", B2)).rejects.toBeInstanceOf(ThreadClosedError);
+        });
+      });
+    }
+
+    it("born claimed: a thread created with an owner answers its own claim as a replay and refuses the same fence under another id", async () => {
+      await withHarness(make, async (port) => {
+        const claimOwner = claimer(port);
+        await port.createThread(threadRow("t1"), A1);
+        await port.putMessage(textRow("t1", 1), A1);
+        await expect(port.putMessage(textRow("t1", 2), B1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+        expect(await claimOwner("t1", B1)).toBe("superseded");
+        expect(await claimOwner("t1", A1)).toBe("claimed");
+      });
+    });
+
+    it("no owner at create: the thread is unowned, so any first claim is claimed and a guard before it is refused", async () => {
+      await withHarness(make, async (port) => {
+        await port.createThread(threadRow("t1"));
+        await expect(port.putMessage(textRow("t1", 1), A1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+        expect(await claimer(port)("t1", { executionId: EXEC_B, fenceSeq: 0 })).toBe("claimed");
+      });
+    });
+
+    for (const sink of guardedSinks(options)) {
+      it(`${sink.name}: a stale guard (lower fence) is refused with TurnOwnerSupersededError and changes nothing; the current owner's lands`, async () => {
+        await withHarness(make, async (port) => {
+          const claimOwner = claimer(port);
+          await port.createThread(threadRow("t1"));
+          expect(await claimOwner("t1", A1)).toBe("claimed");
+          expect(await claimOwner("t1", B2)).toBe("claimed");
+          const before = await sink.observe(port, "t1");
+          await expect(sink.write(port, "t1", A1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+          expect(await sink.observe(port, "t1")).toEqual(before);
+          await sink.write(port, "t1", B2);
+          expect(await sink.observe(port, "t1")).not.toEqual(before);
+        });
+      });
+
+      it(`${sink.name}: a guard with the owner's fence but another execution id is refused`, async () => {
+        await withHarness(make, async (port) => {
+          await port.createThread(threadRow("t1"), A1);
+          const before = await sink.observe(port, "t1");
+          await expect(sink.write(port, "t1", B1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+          await expect(sink.write(port, "t1", { executionId: EXEC_A, fenceSeq: 2 })).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+          expect(await sink.observe(port, "t1")).toEqual(before);
+        });
+      });
+
+      it(`${sink.name}: an unguarded write on a claimed thread is today's write, never conditioned on the owner`, async () => {
+        await withHarness(make, async (port) => {
+          await port.createThread(threadRow("t1"));
+          expect(await claimer(port)("t1", B2)).toBe("claimed");
+          const before = await sink.observe(port, "t1");
+          await sink.write(port, "t1", undefined);
+          expect(await sink.observe(port, "t1")).not.toEqual(before);
+        });
+      });
+    }
+
+    it("arm, claim, disarm: an unguarded turn writes on a thread another turn claimed; a late armed writer after a newer claim is refused", async () => {
+      await withHarness(make, async (port) => {
+        const claimOwner = claimer(port);
+        await port.createThread(threadRow("t1"));
+        // An armed turn claims and writes guarded.
+        expect(await claimOwner("t1", A1)).toBe("claimed");
+        expect(await port.incrementSeq("t1", "a", "2026-08-07T00:00:01.000Z", A1)).toBe(1);
+        await port.putMessage(textRow("t1", 1), A1);
+        // Disarmed: the next turn carries no owner and writes exactly as today.
+        expect(await port.incrementSeq("t1", "b", "2026-08-07T00:00:02.000Z")).toBe(2);
+        await port.putMessage(textRow("t1", 2));
+        await port.putSnapshot(snapshotRow("t1", 2));
+        // Re-armed with a newer fence: the late writer from the first turn is refused.
+        expect(await claimOwner("t1", B2)).toBe("claimed");
+        await expect(port.incrementSeq("t1", "late", "2026-08-07T00:00:03.000Z", A1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+        await expect(port.putMessage(textRow("t1", 3), A1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+        expect((await port.getThread("t1"))?.lastSeq).toBe(2);
+        expect((await port.listRecentMessages("t1", 10)).map((m) => m.seq)).toEqual([1, 2]);
+      });
+    });
+
+    it("no write clears the owner: after every unguarded write the owner's guard still lands and another id's is refused", async () => {
+      await withHarness(make, async (port) => {
+        await port.createThread(threadRow("t1"), A1);
+        await port.incrementSeq("t1", "u", "2026-08-07T00:00:01.000Z");
+        await port.putMessage(textRow("t1", 1));
+        await port.putSnapshot(snapshotRow("t1", 1));
+        const write = port.writeTitle;
+        if (options.canTitle === true && write !== undefined) {
+          expect(await write.call(port, "t1", setTitle("Mine"))).toBe("written");
+        }
+        const close = port.closeThread;
+        if (options.canClose === true && close !== undefined) {
+          expect(await close.call(port, "t1", SINK_CLOSURE)).toBe("closed");
+        }
+        // putMessage carries no closure condition, so it reads the owner even on a closed thread.
+        await port.putMessage(textRow("t1", 2), A1);
+        await expect(port.putMessage(textRow("t1", 3), B1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+      });
+    });
+
+    it("no write clears the owner: after every guarded write by the owner, another id's guard is still refused", async () => {
+      await withHarness(make, async (port) => {
+        await port.createThread(threadRow("t1"), A1);
+        await port.incrementSeq("t1", "g", "2026-08-07T00:00:01.000Z", A1);
+        await port.putMessage(textRow("t1", 1), A1);
+        await port.putSnapshot(snapshotRow("t1", 1), A1);
+        const write = port.writeTitle;
+        if (options.canTitle === true && write !== undefined) {
+          expect(await write.call(port, "t1", setTitle("Mine"), A1)).toBe("written");
+        }
+        const close = port.closeThread;
+        if (options.canClose === true && close !== undefined) {
+          expect(await close.call(port, "t1", SINK_CLOSURE, A1)).toBe("closed");
+        }
+        await expect(port.putMessage(textRow("t1", 2), B1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+        await port.putMessage(textRow("t1", 2), A1);
+      });
+    });
+
+    it("a guarded putMessage or putSnapshot on a missing thread is refused: there is no owner to match", async () => {
+      await withHarness(make, async (port) => {
+        await expect(port.putMessage(textRow("t-missing", 1), A1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+        await expect(port.putSnapshot(snapshotRow("t-missing", 1), A1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+        expect(await port.listRecentMessages("t-missing", 10)).toEqual([]);
+        expect(await port.getSnapshot("t-missing")).toBeUndefined();
+      });
+    });
+
+    it("ThreadStore.forTurnOwner: a thread it mints is born claimed; its writes land; after a newer claim they are refused", async () => {
+      await withHarness(make, async (port) => {
+        const store = new ThreadStore(port);
+        const mine = store.forTurnOwner(A1);
+        const threadId = await mine.ensureThread({ userId: "g_contract", appId: "app_contract", region: "test-region" });
+        await mine.appendMessage({ threadId, userId: "g_contract", clientMessageId: "c1", role: "user", content: "hi", text: "hi" });
+        expect(await store.claimTurnOwner(threadId, B1)).toBe("superseded");
+        expect(await store.claimTurnOwner(threadId, B2)).toBe("claimed");
+        await expect(
+          mine.appendMessage({ threadId, userId: "g_contract", clientMessageId: "c2", role: "user", content: "late", text: "late" }),
+        ).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+        await store.forTurnOwner(B2).appendMessage({ threadId, userId: "g_contract", clientMessageId: "c3", role: "user", content: "now", text: "now" });
+        expect((await port.listRecentMessages(threadId, 10)).map((m) => m.text)).toEqual(["hi", "now"]);
+      });
+    });
+  });
+}
+
 /**
  * The error {@link withItemSizeLimit} rejects an oversized row with: the shape
  * DynamoDB answers a too-large `PutItem` with.
@@ -693,30 +1039,33 @@ function firstUnfitNumber(value: unknown): number | undefined {
  * limits without a real table.
  */
 export function withItemSizeLimit(port: ThreadPersistencePort): ThreadPersistencePort {
+  const claim = port.claimTurnOwner;
   return {
     rowBudget: DYNAMODB_ROW_BUDGET,
+    ...(port.turnOwnerGuards === true ? { turnOwnerGuards: true as const } : {}),
+    ...(claim === undefined ? {} : { claimTurnOwner: (threadId: string, owner: TurnOwner) => claim.call(port, threadId, owner) }),
     getThread: (threadId) => port.getThread(threadId),
-    createThread: (row) => port.createThread(row),
-    incrementSeq: (threadId, preview, atIso) => port.incrementSeq(threadId, preview, atIso),
+    createThread: (row, owner) => port.createThread(row, owner),
+    incrementSeq: (threadId, preview, atIso, guard) => port.incrementSeq(threadId, preview, atIso, guard),
     ...closeThreadOf(port),
     ...writeTitleOf(port),
-    async putMessage(row) {
+    async putMessage(row, guard) {
       const unfit = firstUnfitNumber(row);
       if (unfit !== undefined) throw new UnstorableNumberError(unfit);
       const bytes = dynamoItemBytes(row);
       if (bytes > DYNAMODB_ITEM_LIMIT_BYTES) throw new ItemSizeExceededError(bytes);
-      await port.putMessage(row);
+      await port.putMessage(row, guard);
     },
     listRecentMessages: (threadId, limit) => port.listRecentMessages(threadId, limit),
     findByClientMessageId: (threadId, clientMessageId) => port.findByClientMessageId(threadId, clientMessageId),
     getSnapshot: (threadId) => port.getSnapshot(threadId),
     // guuey#2120: the snapshot row is an item of the same store, refused the same way.
-    async putSnapshot(row) {
+    async putSnapshot(row, guard) {
       const unfit = firstUnfitNumber(row);
       if (unfit !== undefined) throw new UnstorableNumberError(unfit);
       const bytes = dynamoItemBytes(row);
       if (bytes > DYNAMODB_ITEM_LIMIT_BYTES) throw new ItemSizeExceededError(bytes);
-      await port.putSnapshot(row);
+      await port.putSnapshot(row, guard);
     },
   };
 }
@@ -724,11 +1073,11 @@ export function withItemSizeLimit(port: ThreadPersistencePort): ThreadPersistenc
 /** `port`'s `closeThread`, forwarded, or nothing when it has none. */
 function closeThreadOf(port: ThreadPersistencePort): Pick<ThreadPersistencePort, "closeThread"> {
   const close = port.closeThread;
-  return close === undefined ? {} : { closeThread: (threadId, closure) => close.call(port, threadId, closure) };
+  return close === undefined ? {} : { closeThread: (threadId, closure, guard) => close.call(port, threadId, closure, guard) };
 }
 
 /** `port`'s `writeTitle`, forwarded, or nothing when it has none. */
 function writeTitleOf(port: ThreadPersistencePort): Pick<ThreadPersistencePort, "writeTitle"> {
   const write = port.writeTitle;
-  return write === undefined ? {} : { writeTitle: (threadId, w) => write.call(port, threadId, w) };
+  return write === undefined ? {} : { writeTitle: (threadId, w, guard) => write.call(port, threadId, w, guard) };
 }

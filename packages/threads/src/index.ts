@@ -34,6 +34,8 @@ export type {
   TurnOrigin,
   ClientClass,
   ThreadInputKind,
+  ClaimTurnOwnerOutcome,
+  TurnOwner,
 } from "./rows.js";
 export { THREAD_INPUT_KINDS, readThreadInputKind } from "./rows.js";
 export {
@@ -57,6 +59,11 @@ export {
 } from "./store.js";
 export { InMemoryThreadPersistence } from "./in-memory.js";
 export { ThreadClosedError, threadClosure } from "./closed.js";
+export {
+  assertTurnOwner,
+  TurnOwnerGuardUnsupportedError,
+  TurnOwnerSupersededError,
+} from "./turn-owner.js";
 export {
   DEFAULT_THREAD_TITLE,
   readThreadTitle,

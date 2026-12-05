@@ -39,6 +39,7 @@
  */
 import { DYNAMODB_ROW_BUDGET } from "./item-size.js";
 import { ThreadClosedError } from "./closed.js";
+import { TurnOwnerGuardUnsupportedError } from "./turn-owner.js";
 import {
   isWireObject,
   readAllocatedSeq,
@@ -53,6 +54,8 @@ import type {
   RowBudget,
   ThreadMessageRow,
   ThreadPersistencePort,
+  ClaimTurnOwnerOutcome,
+  TurnOwner,
   ThreadRow,
   ThreadSnapshotRow,
 } from "./rows.js";
@@ -163,11 +166,22 @@ export class HttpThreadPersistence implements ThreadPersistencePort {
     return this.pointRead("getThread", { threadId }, readThreadRow);
   }
 
-  async createThread(row: ThreadRow): Promise<void> {
+  /**
+   * The thread API carries no turn owner, so this binding cannot condition a
+   * write on one: a claim, a born-claimed create and every guarded write
+   * reject before any request, and never degrade into an unguarded write.
+   */
+  async claimTurnOwner(_threadId: string, _owner: TurnOwner): Promise<ClaimTurnOwnerOutcome> {
+    throw new TurnOwnerGuardUnsupportedError("HttpThreadPersistence");
+  }
+
+  async createThread(row: ThreadRow, owner?: TurnOwner): Promise<void> {
+    refuseGuard(owner);
     await this.write("createThread", { row });
   }
 
-  async incrementSeq(threadId: string, preview: string | null, atIso: string): Promise<number> {
+  async incrementSeq(threadId: string, preview: string | null, atIso: string, guard?: TurnOwner): Promise<number> {
+    refuseGuard(guard);
     try {
       return await this.call("incrementSeq", { threadId, preview, atIso }, false, readAllocatedSeq);
     } catch (err) {
@@ -180,7 +194,8 @@ export class HttpThreadPersistence implements ThreadPersistencePort {
     }
   }
 
-  async putMessage(row: ThreadMessageRow): Promise<void> {
+  async putMessage(row: ThreadMessageRow, guard?: TurnOwner): Promise<void> {
+    refuseGuard(guard);
     await this.write("putMessage", { row });
   }
 
@@ -201,7 +216,8 @@ export class HttpThreadPersistence implements ThreadPersistencePort {
     return this.pointRead("getSnapshot", { threadId }, readThreadSnapshotRow);
   }
 
-  async putSnapshot(row: ThreadSnapshotRow): Promise<void> {
+  async putSnapshot(row: ThreadSnapshotRow, guard?: TurnOwner): Promise<void> {
+    refuseGuard(guard);
     await this.write("putSnapshot", { row });
   }
 
@@ -309,4 +325,9 @@ export class HttpThreadPersistence implements ThreadPersistencePort {
     if (!res.ok) throw await toError(res);
     return res;
   }
+}
+
+/** A turn owner reached the HTTP binding, which cannot honour it: refuse before any request. */
+function refuseGuard(owner: TurnOwner | undefined): void {
+  if (owner !== undefined) throw new TurnOwnerGuardUnsupportedError("HttpThreadPersistence");
 }
