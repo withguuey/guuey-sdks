@@ -28,6 +28,45 @@ import { resolveConfig } from '../config';
 import { resolveTargetAppId } from '../app-id';
 import * as out from '../output';
 import { cliApiAuthHeaders } from '../cli-api-headers';
+import { poolPackageRefusalText } from '@guuey/config';
+
+/**
+ * guuey#3823 — wire mirror of `@guuey-private/cli-wire` `SharedWorkerPackageWire` (that package is private and
+ * this CLI is published, so the shape is mirrored here; `deployments.test.ts` guards the two against drift). A
+ * deployment's refused shared-worker package build: its closed word and the controller's own words. Absent from
+ * an older server.
+ */
+export interface SharedWorkerPackageWire {
+  state: 'refused';
+  reason: string;
+  message: string;
+}
+
+/** A closed word on the wire: a stored reason, or `measure/<name>` (the cli-wire projection's rule). */
+const WIRE_REASON_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}(?:\/[A-Za-z0-9._@+-]{1,64})?$/;
+
+/**
+ * guuey#3823 — the client read of a deployment's `sharedWorkerPackage`: only a well-formed refusal survives;
+ * anything else, including an older server's absent field, is `null` and nothing new is printed.
+ */
+export function readSharedWorkerPackage(value: unknown): SharedWorkerPackageWire | null {
+  if (typeof value !== 'object' || value === null) return null;
+  if (!('state' in value) || !('reason' in value) || !('message' in value)) return null;
+  const { state, reason, message } = value;
+  if (state !== 'refused' || typeof reason !== 'string' || !WIRE_REASON_PATTERN.test(reason)) return null;
+  if (typeof message !== 'string' || message.length === 0 || message.length > 2000) return null;
+  return { state, reason, message };
+}
+
+/**
+ * guuey#3823 — the one line a build carries when its shared-worker package build was refused: the builder's
+ * line for a known word (@guuey/config `poolPackageRefusalText`), else the controller's words; `null` when the
+ * build carries no refusal (or the server is older).
+ */
+export function poolRefusalLineOf(deployment: { sharedWorkerPackage?: unknown }): string | null {
+  const refusal = readSharedWorkerPackage(deployment.sharedWorkerPackage);
+  return refusal === null ? null : poolPackageRefusalText(refusal);
+}
 
 /**
  * Handle the `guuey deployments list` command.
@@ -65,6 +104,8 @@ export async function deploymentsList(
       size: string;
       createdAt: string;
       deployedBy: string;
+      /** guuey#3823 — absent from an older server; read through `poolRefusalLineOf`. */
+      sharedWorkerPackage?: unknown;
     }>;
   };
 
@@ -86,6 +127,13 @@ export async function deploymentsList(
       'Deployed At': d.createdAt ? new Date(d.createdAt).toLocaleString() : '-',
     })),
   );
+
+  // guuey#3823 — one line per build whose shared-worker package build was refused (the app keeps serving on
+  // its own pod). An older server sends no field, so nothing new is printed.
+  for (const d of data.deployments) {
+    const line = poolRefusalLineOf(d);
+    if (line !== null) console.log(`  Build #${d.buildNumber}: ${line}`);
+  }
 }
 
 /**

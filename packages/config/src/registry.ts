@@ -327,6 +327,43 @@ export function claudeAgentSdkUnsupportedLine(version: string, range: SdkSupport
 }
 
 /**
+ * guuey#3823: the lowest @guuey cohort the shared worker pool admits a package at. The value is runtime's
+ * `WORKER_IMAGE_MIN_GUUEY_COHORT` (deploy-controller `execution/worker-pod.ts`), which this published package cannot import;
+ * a sync test pins the two equal wherever the monorepo is present.
+ */
+export const POOL_MIN_GUUEY_COHORT = '0.32.0';
+
+/** guuey#3823: how every pool-package refusal line starts: the app keeps serving, it only cannot move to the pool yet. */
+export const POOL_PACKAGE_REFUSAL_PREFIX = 'This build runs on its own pod; it cannot move to the shared worker pool yet:';
+
+/**
+ * guuey#3823: the builder's line for a pool-package build refusal, by its closed word, the same words in the CLI and the
+ * console. `null` for a word this package has no line for: the caller then shows the stored message
+ * ({@link poolPackageRefusalText}). No app id or path is ever in a line.
+ *
+ * - `measure/cohort-floor` (the pusher's refusal at build) and `cohort-floor` (runtime's re-check of a stored record at
+ *   serve, the same word): the package's @guuey cohort is below {@link POOL_MIN_GUUEY_COHORT}.
+ */
+export function poolPackageRefusalLine(reason: string): string | null {
+  switch (reason) {
+    case 'measure/cohort-floor':
+    case 'cohort-floor':
+      return (
+        `${POOL_PACKAGE_REFUSAL_PREFIX} your app uses an older @guuey/worker; guuey's worker pool needs ` +
+        `${POOL_MIN_GUUEY_COHORT} or later. Update every @guuey/* package your app lists to the same version, run your ` +
+        'install so the lockfile picks it up, and deploy again.'
+      );
+    default:
+      return null;
+  }
+}
+
+/** guuey#3823: what a client shows for a refusal: the builder's line for a known word, else the stored message as written. */
+export function poolPackageRefusalText(refusal: { readonly reason: string; readonly message: string }): string {
+  return poolPackageRefusalLine(refusal.reason) ?? refusal.message;
+}
+
+/**
  * The registry's ACCESSORS, bound to an explicit registry (guuey#634).
  *
  * Every predicate below closes over the models it judges. The live exports

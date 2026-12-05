@@ -2,6 +2,7 @@ import { requireAuth } from '../auth';
 import { resolveConfig } from '../config';
 import * as out from '../output';
 import { cliApiAuthHeaders } from '../cli-api-headers';
+import { poolRefusalLineOf } from './deployments';
 
 /**
  * Handle the `guuey status` command.
@@ -51,6 +52,7 @@ export async function status(): Promise<void> {
         console.log(`  Deploy:  ${deployStatus}`);
         if (data.app.currentBuildNumber) {
           console.log(`  Build:   #${data.app.currentBuildNumber}`);
+          await showPoolRefusal(baseUrl, config.appId, auth.pat, data.app.currentBuildNumber);
         }
         console.log('');
         await showAgentStatus(baseUrl, config.appId, auth.pat);
@@ -65,6 +67,30 @@ export async function status(): Promise<void> {
   } catch (e) {
     out.error(`Cannot reach API: ${(e as Error).message}`);
     process.exit(1);
+  }
+}
+
+/**
+ * guuey#3823 — the current build's refused shared-worker package build, as ONE line under the build (the app
+ * keeps serving on its own pod). Nothing when the build carries none or the server is older; a failed read
+ * says so in one line and never stops `guuey status`.
+ */
+async function showPoolRefusal(baseUrl: string, appId: string, token: string, buildNumber: number): Promise<void> {
+  try {
+    const res = await fetch(`${baseUrl}/apps/${appId}/deployments`, {
+      headers: cliApiAuthHeaders(token),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      console.log(`  Pool:    unavailable (HTTP ${res.status})`);
+      return;
+    }
+    const data = (await res.json()) as { deployments?: Array<{ buildNumber: number; sharedWorkerPackage?: unknown }> };
+    const current = data.deployments?.find((d) => d.buildNumber === buildNumber);
+    const line = current === undefined ? null : poolRefusalLineOf(current);
+    if (line !== null) console.log(`  Pool:    ${line}`);
+  } catch (e) {
+    console.log(`  Pool:    unavailable (${e instanceof Error ? e.message : String(e)})`);
   }
 }
 
