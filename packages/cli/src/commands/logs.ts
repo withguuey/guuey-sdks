@@ -24,6 +24,12 @@ export interface LogEntry {
   timestamp: string;
   pod?: string;
   message: string;
+  /**
+   * `'pool'` marks a line of one of the app's turns on the shared worker pool
+   * (its pod is the shared Router, not one of the app's own). A server that
+   * predates the field never sends it, and the line prints as before.
+   */
+  source?: 'pool';
 }
 
 /**
@@ -109,10 +115,13 @@ export function resolveLogsQuery(
   return { ok: true, params, sinceLabel: sinceRaw };
 }
 
-/** Render one log entry as `HH:mm:ss.SSS  [pod] message`. */
+/**
+ * Render one log entry as `HH:mm:ss.SSS  [pod] message`; a pool turn's line
+ * as `HH:mm:ss.SSS  [pool] message` (its pod is shared, not the app's).
+ */
 export function formatLogEntry(entry: LogEntry): string {
   const time = new Date(entry.timestamp).toISOString().slice(11, 23);
-  const podPrefix = entry.pod ? `[${entry.pod}] ` : '';
+  const podPrefix = entry.source === 'pool' ? '[pool] ' : entry.pod ? `[${entry.pod}] ` : '';
   return `${time}  ${podPrefix}${entry.message}`;
 }
 

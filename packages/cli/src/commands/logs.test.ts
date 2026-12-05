@@ -86,6 +86,23 @@ describe('formatLogEntry', () => {
       }),
     ).toBe('00:00:01.000  boot');
   });
+
+  it('a pool turn line prints [pool], not the shared pod it came through', () => {
+    expect(
+      formatLogEntry({
+        timestamp: '2026-07-08T00:00:02.000Z',
+        pod: 'router-shared-0',
+        message: 'pool says hi',
+        source: 'pool',
+      }),
+    ).toBe('00:00:02.000  [pool] pool says hi');
+  });
+
+  it('N-1: an entry from a server without the field prints exactly as before', () => {
+    expect(
+      formatLogEntry({ timestamp: '2026-07-08T00:00:03.000Z', pod: 'agent-app-1-x', message: 'm' }),
+    ).toBe('00:00:03.000  [agent-app-1-x] m');
+  });
 });
 
 describe('fetchLogs', () => {
