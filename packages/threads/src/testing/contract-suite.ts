@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { JsonValue } from "@silverprotocol/core";
 import type { ThreadMessageRow, ThreadPersistencePort, ThreadRow, ThreadSnapshotRow, TurnOwner } from "../rows.js";
 import { ThreadClosedError, threadClosure } from "../closed.js";
-import { TurnOwnerSupersededError } from "../turn-owner.js";
+import { TURN_OWNER_EVICTED_EXECUTION_ID, TurnOwnerSupersededError } from "../turn-owner.js";
 import { ThreadStore } from "../store.js";
 import { DYNAMODB_ITEM_LIMIT_BYTES, DYNAMODB_ROW_BUDGET, dynamoItemBytes, dynamoNumberFits } from "../item-size.js";
 import { DEFAULT_THREAD_TITLE, TITLE_MAX_ATTEMPTS, TITLE_MAX_GENERATIONS, type TitleWrite } from "../title.js";
@@ -42,6 +42,14 @@ export interface ThreadPersistenceContractOptions {
    * conditioned, and an owner never cleared by any write.
    */
   canGuardTurnOwner?: boolean;
+  /**
+   * With `canGuardTurnOwner`, the binding also implements `evictTurnOwner`:
+   * the suite then holds it to the evict contract — only the exact pair seen
+   * is evicted, the fence is kept, the evicted holder and every stale fence
+   * stay refused, the next higher fence claims, unguarded writes are
+   * unchanged, and the marker is never a usable owner.
+   */
+  canEvictTurnOwner?: boolean;
 }
 
 function threadRow(id: string): ThreadRow {
@@ -132,6 +140,7 @@ export function runThreadPersistenceContractSuite(
 
     if (options.canGuardTurnOwner === true) {
       describeTurnOwnerContract(make, options);
+      if (options.canEvictTurnOwner === true) describeTurnOwnerEvictContract(make, options);
     }
 
     it("creates and point-reads a thread; unknown ids read undefined", async () => {
@@ -760,6 +769,125 @@ function guardedSinks(options: ThreadPersistenceContractOptions): GuardedSink[] 
   return sinks;
 }
 
+/** The port's `evictTurnOwner`, required: a binding that claims `canEvictTurnOwner` must carry it. */
+function evicter(port: ThreadPersistencePort): (threadId: string, seen: TurnOwner) => ReturnType<NonNullable<ThreadPersistencePort["evictTurnOwner"]>> {
+  const evictTurnOwner = port.evictTurnOwner;
+  if (evictTurnOwner === undefined) throw new Error("a canEvictTurnOwner binding has no evictTurnOwner");
+  return (threadId, seen) => evictTurnOwner.call(port, threadId, seen);
+}
+
+/** The evict contract: an operator's reset of a stuck owner, which keeps the fence. */
+function describeTurnOwnerEvictContract(
+  make: () => Promise<ThreadPersistenceHarness>,
+  options: ThreadPersistenceContractOptions,
+): void {
+  const A2: TurnOwner = { executionId: EXEC_A, fenceSeq: 2 };
+  const B1: TurnOwner = { executionId: EXEC_B, fenceSeq: 1 };
+  const B2: TurnOwner = { executionId: EXEC_B, fenceSeq: 2 };
+  const B3: TurnOwner = { executionId: EXEC_B, fenceSeq: 3 };
+  const MARKER: TurnOwner = { executionId: TURN_OWNER_EVICTED_EXECUTION_ID, fenceSeq: 2 };
+
+  describe("turn owner evict (evictTurnOwner)", () => {
+    it("carries evictTurnOwner", async () => {
+      await withHarness(make, async (port) => {
+        expect(port.evictTurnOwner).toBeTypeOf("function");
+      });
+    });
+
+    it("a superseded claim carries the fence the thread stores (7), never the claimant's, and no execution id", async () => {
+      await withHarness(make, async (port) => {
+        await port.createThread(threadRow("t1"));
+        expect(await claimer(port)("t1", { executionId: EXEC_A, fenceSeq: 7 })).toEqual({ kind: "claimed" });
+        const refused = await claimer(port)("t1", { executionId: EXEC_B, fenceSeq: 3 });
+        expect(refused).toEqual({ kind: "superseded", storedFenceSeq: 7 });
+        expect(Object.keys(refused).sort()).toEqual(["kind", "storedFenceSeq"]);
+      });
+    });
+
+    it("row 1: the evicted holder's guarded writes are refused, and its claim replay is superseded", async () => {
+      await withHarness(make, async (port) => {
+        await port.createThread(threadRow("t1"));
+        expect(await claimer(port)("t1", A2)).toEqual({ kind: "claimed" });
+        expect(await evicter(port)("t1", A2)).toBe("evicted");
+        for (const sink of guardedSinks(options)) {
+          const before = await sink.observe(port, "t1");
+          await expect(sink.write(port, "t1", A2)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
+          expect(await sink.observe(port, "t1")).toEqual(before);
+        }
+        expect(await claimer(port)("t1", A2)).toEqual({ kind: "superseded", storedFenceSeq: 2 });
+      });
+    });
+
+    it("row 2: a stale fence stays superseded after the evict", async () => {
+      await withHarness(make, async (port) => {
+        await port.createThread(threadRow("t1"));
+        await claimer(port)("t1", A2);
+        expect(await evicter(port)("t1", A2)).toBe("evicted");
+        expect(await claimer(port)("t1", B1)).toEqual({ kind: "superseded", storedFenceSeq: 2 });
+      });
+    });
+
+    it("row 3: the fence is kept: the next higher fence claims, and the same fence under another id is superseded", async () => {
+      await withHarness(make, async (port) => {
+        await port.createThread(threadRow("t1"));
+        await claimer(port)("t1", A2);
+        expect(await evicter(port)("t1", A2)).toBe("evicted");
+        expect(await claimer(port)("t1", B2)).toEqual({ kind: "superseded", storedFenceSeq: 2 });
+        expect(await claimer(port)("t1", B3)).toEqual({ kind: "claimed" });
+        await port.putMessage(textRow("t1", 1), B3);
+        expect((await port.listRecentMessages("t1", 10)).map((m) => m.seq)).toEqual([1]);
+      });
+    });
+
+    it("row 4: the marker is never a usable owner: the store refuses to claim, guard or evict as it", async () => {
+      await withHarness(make, async (port) => {
+        const store = new ThreadStore(port);
+        await port.createThread(threadRow("t1"));
+        await expect(store.claimTurnOwner("t1", MARKER)).rejects.toBeInstanceOf(TypeError);
+        expect(() => store.forTurnOwner(MARKER)).toThrow(TypeError);
+        await expect(store.evictTurnOwner("t1", MARKER)).rejects.toBeInstanceOf(TypeError);
+      });
+    });
+
+    it("row 5: an unguarded write after the evict is today's write", async () => {
+      await withHarness(make, async (port) => {
+        await port.createThread(threadRow("t1"));
+        await claimer(port)("t1", A2);
+        await evicter(port)("t1", A2);
+        expect(await port.incrementSeq("t1", "plain", "2026-08-07T00:00:04.000Z")).toBe(1);
+        await port.putMessage(textRow("t1", 1));
+        expect((await port.listRecentMessages("t1", 10)).map((m) => m.seq)).toEqual([1]);
+      });
+    });
+
+    it("row 6: only the exact pair seen is evicted (a second evict, another pair, no owner: moved); a missing thread is gone", async () => {
+      await withHarness(make, async (port) => {
+        await port.createThread(threadRow("t1"));
+        expect(await evicter(port)("t1", A2)).toBe("moved");
+        await claimer(port)("t1", A2);
+        expect(await evicter(port)("t1", B2)).toBe("moved");
+        expect(await evicter(port)("t1", { executionId: EXEC_A, fenceSeq: 1 })).toBe("moved");
+        expect(await evicter(port)("t1", A2)).toBe("evicted");
+        expect(await evicter(port)("t1", A2)).toBe("moved");
+        expect(await evicter(port)("t-missing", A2)).toBe("gone");
+      });
+    });
+
+    if (options.canClose === true) {
+      it("row 6b: a closed thread is gone, and its owner is not touched", async () => {
+        await withHarness(make, async (port) => {
+          const close = port.closeThread;
+          if (close === undefined) throw new Error("canClose binding has no closeThread");
+          await port.createThread(threadRow("t1"));
+          await claimer(port)("t1", A2);
+          await close.call(port, "t1", SINK_CLOSURE);
+          expect(await evicter(port)("t1", A2)).toBe("gone");
+        });
+      });
+    }
+  });
+}
+
 /** The turn-owner contract: who may write a thread's rows, and what a stale writer gets. */
 function describeTurnOwnerContract(
   make: () => Promise<ThreadPersistenceHarness>,
@@ -781,8 +909,8 @@ function describeTurnOwnerContract(
       await withHarness(make, async (port) => {
         const claimOwner = claimer(port);
         await port.createThread(threadRow("t1"));
-        expect(await claimOwner("t1", A1)).toBe("claimed");
-        expect(await claimOwner("t1", B2)).toBe("claimed");
+        expect(await claimOwner("t1", A1)).toEqual({ kind: "claimed" });
+        expect(await claimOwner("t1", B2)).toEqual({ kind: "claimed" });
         // B2 now owns it: A1's guard is refused, B2's lands.
         await expect(port.putMessage(textRow("t1", 1), A1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
         await port.putMessage(textRow("t1", 1), B2);
@@ -793,8 +921,8 @@ function describeTurnOwnerContract(
       await withHarness(make, async (port) => {
         const claimOwner = claimer(port);
         await port.createThread(threadRow("t1"));
-        expect(await claimOwner("t1", B2)).toBe("claimed");
-        expect(await claimOwner("t1", A1)).toBe("superseded");
+        expect(await claimOwner("t1", B2)).toEqual({ kind: "claimed" });
+        expect(await claimOwner("t1", A1)).toEqual({ kind: "superseded", storedFenceSeq: 2 });
         await port.putMessage(textRow("t1", 1), B2);
       });
     });
@@ -803,8 +931,8 @@ function describeTurnOwnerContract(
       await withHarness(make, async (port) => {
         const claimOwner = claimer(port);
         await port.createThread(threadRow("t1"));
-        expect(await claimOwner("t1", A1)).toBe("claimed");
-        expect(await claimOwner("t1", B1)).toBe("superseded");
+        expect(await claimOwner("t1", A1)).toEqual({ kind: "claimed" });
+        expect(await claimOwner("t1", B1)).toEqual({ kind: "superseded", storedFenceSeq: 1 });
         await expect(port.putMessage(textRow("t1", 1), B1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
         await port.putMessage(textRow("t1", 1), A1);
       });
@@ -814,15 +942,15 @@ function describeTurnOwnerContract(
       await withHarness(make, async (port) => {
         const claimOwner = claimer(port);
         await port.createThread(threadRow("t1"));
-        expect(await claimOwner("t1", A1)).toBe("claimed");
-        expect(await claimOwner("t1", A1)).toBe("claimed");
+        expect(await claimOwner("t1", A1)).toEqual({ kind: "claimed" });
+        expect(await claimOwner("t1", A1)).toEqual({ kind: "claimed" });
         await port.putMessage(textRow("t1", 1), A1);
       });
     });
 
     it("claim: a missing thread is gone", async () => {
       await withHarness(make, async (port) => {
-        expect(await claimer(port)("t-missing", A1)).toBe("gone");
+        expect(await claimer(port)("t-missing", A1)).toEqual({ kind: "gone" });
       });
     });
 
@@ -834,12 +962,12 @@ function describeTurnOwnerContract(
           if (close === undefined) throw new Error("canClose binding has no closeThread");
           await port.createThread(threadRow("t1"));
           await port.createThread(threadRow("t2"));
-          expect(await claimOwner("t2", A1)).toBe("claimed");
+          expect(await claimOwner("t2", A1)).toEqual({ kind: "claimed" });
           await close.call(port, "t1", SINK_CLOSURE);
           await close.call(port, "t2", SINK_CLOSURE);
-          expect(await claimOwner("t1", A1)).toBe("gone");
-          expect(await claimOwner("t2", A1)).toBe("gone");
-          expect(await claimOwner("t2", B2)).toBe("gone");
+          expect(await claimOwner("t1", A1)).toEqual({ kind: "gone" });
+          expect(await claimOwner("t2", A1)).toEqual({ kind: "gone" });
+          expect(await claimOwner("t2", B2)).toEqual({ kind: "gone" });
         });
       });
 
@@ -861,8 +989,8 @@ function describeTurnOwnerContract(
         await port.createThread(threadRow("t1"), A1);
         await port.putMessage(textRow("t1", 1), A1);
         await expect(port.putMessage(textRow("t1", 2), B1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
-        expect(await claimOwner("t1", B1)).toBe("superseded");
-        expect(await claimOwner("t1", A1)).toBe("claimed");
+        expect(await claimOwner("t1", B1)).toEqual({ kind: "superseded", storedFenceSeq: 1 });
+        expect(await claimOwner("t1", A1)).toEqual({ kind: "claimed" });
       });
     });
 
@@ -870,7 +998,7 @@ function describeTurnOwnerContract(
       await withHarness(make, async (port) => {
         await port.createThread(threadRow("t1"));
         await expect(port.putMessage(textRow("t1", 1), A1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
-        expect(await claimer(port)("t1", { executionId: EXEC_B, fenceSeq: 0 })).toBe("claimed");
+        expect(await claimer(port)("t1", { executionId: EXEC_B, fenceSeq: 0 })).toEqual({ kind: "claimed" });
       });
     });
 
@@ -879,8 +1007,8 @@ function describeTurnOwnerContract(
         await withHarness(make, async (port) => {
           const claimOwner = claimer(port);
           await port.createThread(threadRow("t1"));
-          expect(await claimOwner("t1", A1)).toBe("claimed");
-          expect(await claimOwner("t1", B2)).toBe("claimed");
+          expect(await claimOwner("t1", A1)).toEqual({ kind: "claimed" });
+          expect(await claimOwner("t1", B2)).toEqual({ kind: "claimed" });
           const before = await sink.observe(port, "t1");
           await expect(sink.write(port, "t1", A1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
           expect(await sink.observe(port, "t1")).toEqual(before);
@@ -902,7 +1030,7 @@ function describeTurnOwnerContract(
       it(`${sink.name}: an unguarded write on a claimed thread is today's write, never conditioned on the owner`, async () => {
         await withHarness(make, async (port) => {
           await port.createThread(threadRow("t1"));
-          expect(await claimer(port)("t1", B2)).toBe("claimed");
+          expect(await claimer(port)("t1", B2)).toEqual({ kind: "claimed" });
           const before = await sink.observe(port, "t1");
           await sink.write(port, "t1", undefined);
           expect(await sink.observe(port, "t1")).not.toEqual(before);
@@ -915,7 +1043,7 @@ function describeTurnOwnerContract(
         const claimOwner = claimer(port);
         await port.createThread(threadRow("t1"));
         // An armed turn claims and writes guarded.
-        expect(await claimOwner("t1", A1)).toBe("claimed");
+        expect(await claimOwner("t1", A1)).toEqual({ kind: "claimed" });
         expect(await port.incrementSeq("t1", "a", "2026-08-07T00:00:01.000Z", A1)).toBe(1);
         await port.putMessage(textRow("t1", 1), A1);
         // Disarmed: the next turn carries no owner and writes exactly as today.
@@ -923,7 +1051,7 @@ function describeTurnOwnerContract(
         await port.putMessage(textRow("t1", 2));
         await port.putSnapshot(snapshotRow("t1", 2));
         // Re-armed with a newer fence: the late writer from the first turn is refused.
-        expect(await claimOwner("t1", B2)).toBe("claimed");
+        expect(await claimOwner("t1", B2)).toEqual({ kind: "claimed" });
         await expect(port.incrementSeq("t1", "late", "2026-08-07T00:00:03.000Z", A1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
         await expect(port.putMessage(textRow("t1", 3), A1)).rejects.toBeInstanceOf(TurnOwnerSupersededError);
         expect((await port.getThread("t1"))?.lastSeq).toBe(2);
@@ -985,8 +1113,8 @@ function describeTurnOwnerContract(
         const mine = store.forTurnOwner(A1);
         const threadId = await mine.ensureThread({ userId: "g_contract", appId: "app_contract", region: "test-region" });
         await mine.appendMessage({ threadId, userId: "g_contract", clientMessageId: "c1", role: "user", content: "hi", text: "hi" });
-        expect(await store.claimTurnOwner(threadId, B1)).toBe("superseded");
-        expect(await store.claimTurnOwner(threadId, B2)).toBe("claimed");
+        expect(await store.claimTurnOwner(threadId, B1)).toEqual({ kind: "superseded", storedFenceSeq: 1 });
+        expect(await store.claimTurnOwner(threadId, B2)).toEqual({ kind: "claimed" });
         await expect(
           mine.appendMessage({ threadId, userId: "g_contract", clientMessageId: "c2", role: "user", content: "late", text: "late" }),
         ).rejects.toBeInstanceOf(TurnOwnerSupersededError);
@@ -1040,10 +1168,12 @@ function firstUnfitNumber(value: unknown): number | undefined {
  */
 export function withItemSizeLimit(port: ThreadPersistencePort): ThreadPersistencePort {
   const claim = port.claimTurnOwner;
+  const evict = port.evictTurnOwner;
   return {
     rowBudget: DYNAMODB_ROW_BUDGET,
     ...(port.turnOwnerGuards === true ? { turnOwnerGuards: true as const } : {}),
     ...(claim === undefined ? {} : { claimTurnOwner: (threadId: string, owner: TurnOwner) => claim.call(port, threadId, owner) }),
+    ...(evict === undefined ? {} : { evictTurnOwner: (threadId: string, seen: TurnOwner) => evict.call(port, threadId, seen) }),
     getThread: (threadId) => port.getThread(threadId),
     createThread: (row, owner) => port.createThread(row, owner),
     incrementSeq: (threadId, preview, atIso, guard) => port.incrementSeq(threadId, preview, atIso, guard),

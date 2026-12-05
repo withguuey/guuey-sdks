@@ -48,6 +48,7 @@ import type {
   ClientClass,
   ThreadInputKind,
   ClaimTurnOwnerOutcome,
+  EvictTurnOwnerOutcome,
   TurnOwner,
 } from "./rows.js";
 import {
@@ -279,6 +280,21 @@ export class ThreadStore {
     const claim = this.db.claimTurnOwner;
     if (!supportsTurnOwner(this.db) || claim === undefined) throw new TurnOwnerGuardUnsupportedError(this.db.constructor.name);
     return claim.call(this.db, threadId, owner);
+  }
+
+  /**
+   * An operator's reset of a STUCK owner ({@link ThreadPersistencePort.evictTurnOwner}):
+   * when the stored owner is exactly `seen`, its execution id becomes the
+   * evicted marker and its fence stays. `evicted`, `moved` or `gone`.
+   * `seen` must be a real owner (the marker itself is refused). Rejects with
+   * `TurnOwnerGuardUnsupportedError` on a binding that cannot guard or
+   * cannot evict, and on a store failure.
+   */
+  async evictTurnOwner(threadId: string, seen: TurnOwner): Promise<EvictTurnOwnerOutcome> {
+    assertTurnOwner(seen);
+    const evict = this.db.evictTurnOwner;
+    if (!supportsTurnOwner(this.db) || evict === undefined) throw new TurnOwnerGuardUnsupportedError(this.db.constructor.name);
+    return evict.call(this.db, threadId, seen);
   }
 
   /**

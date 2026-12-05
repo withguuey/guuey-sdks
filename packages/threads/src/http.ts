@@ -55,6 +55,7 @@ import type {
   ThreadMessageRow,
   ThreadPersistencePort,
   ClaimTurnOwnerOutcome,
+  EvictTurnOwnerOutcome,
   TurnOwner,
   ThreadRow,
   ThreadSnapshotRow,
@@ -172,6 +173,10 @@ export class HttpThreadPersistence implements ThreadPersistencePort {
    * reject before any request, and never degrade into an unguarded write.
    */
   async claimTurnOwner(_threadId: string, _owner: TurnOwner): Promise<ClaimTurnOwnerOutcome> {
+    throw new TurnOwnerGuardUnsupportedError("HttpThreadPersistence");
+  }
+
+  async evictTurnOwner(_threadId: string, _seen: TurnOwner): Promise<EvictTurnOwnerOutcome> {
     throw new TurnOwnerGuardUnsupportedError("HttpThreadPersistence");
   }
 

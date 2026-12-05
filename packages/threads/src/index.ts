@@ -35,6 +35,7 @@ export type {
   ClientClass,
   ThreadInputKind,
   ClaimTurnOwnerOutcome,
+  EvictTurnOwnerOutcome,
   TurnOwner,
 } from "./rows.js";
 export { THREAD_INPUT_KINDS, readThreadInputKind } from "./rows.js";
@@ -61,6 +62,7 @@ export { InMemoryThreadPersistence } from "./in-memory.js";
 export { ThreadClosedError, threadClosure } from "./closed.js";
 export {
   assertTurnOwner,
+  TURN_OWNER_EVICTED_EXECUTION_ID,
   TurnOwnerGuardUnsupportedError,
   TurnOwnerSupersededError,
 } from "./turn-owner.js";

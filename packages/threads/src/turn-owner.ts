@@ -32,10 +32,26 @@ export class TurnOwnerGuardUnsupportedError extends Error {
   }
 }
 
-/** Reject an owner a binding could not store faithfully: an empty execution id or a fence that is not a safe non-negative integer. */
+/**
+ * The execution id an operator's evict stores in place of a stuck owner's
+ * ({@link ThreadPersistencePort.evictTurnOwner}). The ONE spelling: the evict
+ * writes it and {@link assertTurnOwner} refuses it, so no turn can claim,
+ * guard or create as it. It is not a valid execution id of any minter.
+ */
+export const TURN_OWNER_EVICTED_EXECUTION_ID = "operator-evicted";
+
+/**
+ * Reject an owner a binding could not store faithfully, or one no turn may
+ * be: an empty execution id, the evicted marker
+ * ({@link TURN_OWNER_EVICTED_EXECUTION_ID}), or a fence that is not a safe
+ * non-negative integer.
+ */
 export function assertTurnOwner(owner: TurnOwner): void {
   if (typeof owner.executionId !== "string" || owner.executionId.length === 0) {
     throw new TypeError("turn owner: executionId must be a non-empty string");
+  }
+  if (owner.executionId === TURN_OWNER_EVICTED_EXECUTION_ID) {
+    throw new TypeError("turn owner: executionId is the evicted marker, which no turn may use");
   }
   if (!Number.isSafeInteger(owner.fenceSeq) || owner.fenceSeq < 0) {
     throw new TypeError("turn owner: fenceSeq must be a safe non-negative integer");
@@ -60,10 +76,12 @@ export function guardedThreadPersistence(db: ThreadPersistencePort, owner: TurnO
   const close = base.closeThread;
   const writeTitle = base.writeTitle;
   const claim = base.claimTurnOwner;
+  const evict = base.evictTurnOwner;
   const view: ThreadPersistencePort = {
     ...(base.rowBudget === undefined ? {} : { rowBudget: base.rowBudget }),
     ...(base.turnOwnerGuards === true ? { turnOwnerGuards: true as const } : {}),
     ...(claim === undefined ? {} : { claimTurnOwner: (threadId: string, next: TurnOwner) => claim.call(base, threadId, next) }),
+    ...(evict === undefined ? {} : { evictTurnOwner: (threadId: string, seen: TurnOwner) => evict.call(base, threadId, seen) }),
     getThread: (threadId) => base.getThread(threadId),
     createThread: (row) => base.createThread(row, owner),
     incrementSeq: (threadId, preview, atIso) => base.incrementSeq(threadId, preview, atIso, owner),

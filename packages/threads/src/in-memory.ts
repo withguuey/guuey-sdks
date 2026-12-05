@@ -13,9 +13,10 @@ import {
   type TitleWrite,
   type TitleWriteResult,
 } from "./title.js";
-import { TurnOwnerSupersededError } from "./turn-owner.js";
+import { TURN_OWNER_EVICTED_EXECUTION_ID, TurnOwnerSupersededError } from "./turn-owner.js";
 import type {
   ClaimTurnOwnerOutcome,
+  EvictTurnOwnerOutcome,
   ThreadClosure,
   ThreadMessageRow,
   ThreadPersistencePort,
@@ -34,15 +35,23 @@ export class InMemoryThreadPersistence implements ThreadPersistencePort {
 
   async claimTurnOwner(threadId: string, owner: TurnOwner): Promise<ClaimTurnOwnerOutcome> {
     const t = this.threads.get(threadId);
+    if (!t || threadClosure(t) !== undefined) return { kind: "gone" };
+    const stored = this.turnOwners.get(threadId);
+    if (stored === undefined || stored.fenceSeq < owner.fenceSeq || (stored.fenceSeq === owner.fenceSeq && stored.executionId === owner.executionId)) {
+      this.turnOwners.set(threadId, { executionId: owner.executionId, fenceSeq: owner.fenceSeq });
+      return { kind: "claimed" };
+    }
+    return { kind: "superseded", storedFenceSeq: stored.fenceSeq };
+  }
+
+  async evictTurnOwner(threadId: string, seen: TurnOwner): Promise<EvictTurnOwnerOutcome> {
+    const t = this.threads.get(threadId);
     if (!t || threadClosure(t) !== undefined) return "gone";
     const stored = this.turnOwners.get(threadId);
-    const claimable =
-      stored === undefined ||
-      stored.fenceSeq < owner.fenceSeq ||
-      (stored.fenceSeq === owner.fenceSeq && stored.executionId === owner.executionId);
-    if (!claimable) return "superseded";
-    this.turnOwners.set(threadId, { executionId: owner.executionId, fenceSeq: owner.fenceSeq });
-    return "claimed";
+    if (stored === undefined || stored.executionId !== seen.executionId || stored.fenceSeq !== seen.fenceSeq) return "moved";
+    // The fence stays: only the execution id changes, to the marker no turn may claim as.
+    this.turnOwners.set(threadId, { executionId: TURN_OWNER_EVICTED_EXECUTION_ID, fenceSeq: stored.fenceSeq });
+    return "evicted";
   }
 
   /** A guarded write's condition: the stored owner is exactly the guard (no guard = no condition). */

@@ -344,9 +344,22 @@ export interface TurnOwner {
 /**
  * A claim's answer: `claimed` (the pair is now the owner, or already was),
  * `superseded` (a newer fence, or the same fence under another execution,
- * owns the thread; nothing changed), `gone` (no thread, or a closed one).
+ * owns the thread; nothing changed) with the fence the thread stores, `gone`
+ * (no thread, or a closed one). The stored owner's execution id is never
+ * returned.
  */
-export type ClaimTurnOwnerOutcome = "claimed" | "superseded" | "gone";
+export type ClaimTurnOwnerOutcome =
+  | { readonly kind: "claimed" }
+  | { readonly kind: "superseded"; readonly storedFenceSeq: number }
+  | { readonly kind: "gone" };
+
+/**
+ * An operator evict's answer: `evicted` (the stored owner was exactly the
+ * pair seen, and its execution id is now the evicted marker), `moved` (the
+ * stored owner is no longer that pair: a newer claim won, or the thread was
+ * already evicted; nothing changed), `gone` (no thread, or a closed one).
+ */
+export type EvictTurnOwnerOutcome = "evicted" | "moved" | "gone";
 
 /**
  * The only surface {@link ThreadStore} needs from a backing store. Keep
@@ -381,6 +394,18 @@ export interface ThreadPersistencePort {
    * Rejects on a store failure.
    */
   claimTurnOwner?(threadId: string, owner: TurnOwner): Promise<ClaimTurnOwnerOutcome>;
+  /**
+   * An operator's reset of a STUCK owner, in one conditional write: when the
+   * stored owner is exactly `seen`, replace its execution id with the evicted
+   * marker (`TURN_OWNER_EVICTED_EXECUTION_ID`) and keep its fence. The old
+   * holder's guarded writes are then refused, a stale fence still cannot
+   * claim, and the next claim with a higher fence claims as usual. It never
+   * clears the owner and never moves the fence, so it does not undo a fence
+   * that went backwards. `evicted`, `moved` (the stored pair is not `seen`;
+   * nothing changed) or `gone` (a missing or closed thread). Rejects on a
+   * store failure.
+   */
+  evictTurnOwner?(threadId: string, seen: TurnOwner): Promise<EvictTurnOwnerOutcome>;
   /** Point-read a Thread by id; `undefined` when the row does not exist. */
   getThread(threadId: string): Promise<ThreadRow | undefined>;
   /**
