@@ -131,39 +131,50 @@ describe('tokensCreate --scope (guuey#3006)', () => {
     expect(output).not.toContain('GUUEY_API_KEY');
   });
 
-  it('an old server that ignores the scope and mints deploy: refused, secret withheld, revoke named', async () => {
+  it('an old server that ignores the scope and mints deploy: the minted token is revoked at once, nothing printed', async () => {
     const wire: ServiceTokenCreateResponse = { token: 'guuey_svc_raw-secret-once', item: ITEM };
-    fetchMock.mockResolvedValue(jsonResponse(201, wire));
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(201, wire))
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'st-1', revokedAt: '2026-12-05T00:00:00.000Z' }));
 
     await expect(tokensCreate({ label: 'agent server', scope: 'threads-agent', 'app-id': 'app-1' })).rejects.toThrow(
       ExitSignal,
     );
 
     const output = logs.join('\n');
-    expect(output).toContain('Asked for a threads-agent token, but the server minted guuey_svc_abcd… with scope deploy.');
-    expect(output).toContain('guuey tokens revoke st-1 --app-id app-1');
+    expect(output).toContain(
+      'This guuey server does not know --scope threads-agent yet: it minted a deploy token instead. ' +
+        'That token was revoked at once and nothing was printed. Try again once the server is updated.',
+    );
     expect(output).not.toContain('guuey_svc_raw-secret-once');
     expect(output).not.toContain('minted for app');
   });
 
-  it('an echoed scope whose secret has the wrong prefix is refused too', async () => {
+  it('an echoed scope whose secret has the wrong prefix is refused and revoked too', async () => {
     const wire: ServiceTokenCreateResponse = { token: 'guuey_svc_raw-secret-once', item: AGT_ITEM };
-    fetchMock.mockResolvedValue(jsonResponse(201, wire));
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(201, wire))
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'st-9', revokedAt: '2026-12-05T00:00:00.000Z' }));
 
     await expect(tokensCreate({ label: 'agent server', scope: 'threads-agent' })).rejects.toThrow(ExitSignal);
 
     const output = logs.join('\n');
     expect(output).not.toContain('guuey_svc_raw-secret-once');
-    expect(output).toContain('guuey tokens revoke st-9');
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe('https://api.guuey.test/apps/app-1/service-tokens/st-9');
+    expect(init.method).toBe('DELETE');
   });
 
-  it('a plain create that comes back as another scope is refused', async () => {
+  it('a plain create that comes back as another scope is refused and revoked', async () => {
     const wire: ServiceTokenCreateResponse = { token: 'guuey_agt_raw-secret-once', item: AGT_ITEM };
-    fetchMock.mockResolvedValue(jsonResponse(201, wire));
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(201, wire))
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'st-9', revokedAt: '2026-12-05T00:00:00.000Z' }));
 
     await expect(tokensCreate({ label: 'ggui CI' })).rejects.toThrow(ExitSignal);
 
     expect(logs.join('\n')).not.toContain('guuey_agt_raw-secret-once');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('--scope deploy is sent and accepted with or without the echo', async () => {
@@ -179,7 +190,74 @@ describe('tokensCreate --scope (guuey#3006)', () => {
   it.each([['admin'], [true]] as const)('--scope %s exits 1 before any request', async (scope) => {
     await expect(tokensCreate({ label: 'x', scope })).rejects.toThrow(ExitSignal);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(logs.join('\n')).toContain('--scope must be one of: deploy, threads-agent.');
+    expect(logs.join('\n')).toContain('--scope must be one of: deploy, threads-agent, session-context.');
+  });
+});
+
+describe('tokensCreate --scope session-context (guuey#3972)', () => {
+  const CTX_ITEM = { ...ITEM, id: 'st-7', tokenPrefix: 'guuey_ctx_wxyz', label: 'my server', scope: 'session-context' as const };
+  const SECRET = 'guuey_svc_raw-secret-once';
+
+  it('sends the scope and prints the secret once with the two doors it reaches', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(201, { token: 'guuey_ctx_raw-secret-once', item: CTX_ITEM }));
+
+    await tokensCreate({ label: 'my server', scope: 'session-context' });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ label: 'my server', scope: 'session-context' });
+    const output = logs.join('\n');
+    expect(output).toContain('guuey_ctx_raw-secret-once');
+    expect(output).toContain('POST /v1/apps/app-1/threads');
+    expect(output).toContain('PUT /v1/apps/app-1/threads/<threadId>/context');
+    expect(output).toContain('guuey tokens revoke st-7');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('an old server echoes deploy: exactly one DELETE for that id, then the revoked face; the secret is in no output', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(201, { token: SECRET, item: ITEM }))
+      .mockResolvedValueOnce(jsonResponse(200, { id: 'st-1', revokedAt: '2026-12-05T00:00:00.000Z' }));
+
+    await expect(tokensCreate({ label: 'my server', scope: 'session-context' })).rejects.toThrow(ExitSignal);
+
+    const deletes = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit).method === 'DELETE');
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]?.[0]).toBe('https://api.guuey.test/apps/app-1/service-tokens/st-1');
+    const output = logs.join('\n');
+    expect(output).toContain(
+      'This guuey server does not know --scope session-context yet: it minted a deploy token instead. ' +
+        'That token was revoked at once and nothing was printed. Try again once the server is updated.',
+    );
+    expect(output).not.toContain(SECRET);
+  });
+
+  it('the revoke answers 5xx: the face names the status and the id to revoke by hand; the secret is in no output', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(201, { token: SECRET, item: ITEM }))
+      .mockResolvedValueOnce(jsonResponse(503, { error: { code: 'SERVICE_UNAVAILABLE', message: 'busy' } }));
+
+    await expect(tokensCreate({ label: 'my server', scope: 'session-context' })).rejects.toThrow(ExitSignal);
+
+    const output = logs.join('\n');
+    expect(output).toContain(
+      'This guuey server does not know --scope session-context yet: it minted a deploy token instead, ' +
+        'and revoking it failed (503). Revoke it now: guuey tokens revoke st-1.',
+    );
+    expect(output).not.toContain(SECRET);
+  });
+
+  it('the revoke never answers (network error): the same face, naming the error and the id', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(201, { token: SECRET, item: ITEM }))
+      .mockRejectedValueOnce(new Error('fetch failed'));
+
+    await expect(tokensCreate({ label: 'my server', scope: 'session-context', 'app-id': 'app-1' })).rejects.toThrow(
+      ExitSignal,
+    );
+
+    const output = logs.join('\n');
+    expect(output).toContain('and revoking it failed (fetch failed). Revoke it now: guuey tokens revoke st-1 --app-id app-1.');
+    expect(output).not.toContain(SECRET);
   });
 });
 
@@ -200,6 +278,32 @@ describe('tokensList', () => {
     expect(output).toContain('scope deploy');
     expect(output).toContain('active, last used');
     expect(output).toContain('revoked');
+  });
+
+  it('guuey#3972: a session-context item, its stopped status, and a scope newer than this CLI all list without breaking', async () => {
+    const body = {
+      items: [
+        { ...ITEM, id: 'st-c1', tokenPrefix: 'guuey_ctx_abcd', scope: 'session-context', status: { state: 'active' } },
+        {
+          ...ITEM,
+          id: 'st-c2',
+          tokenPrefix: 'guuey_ctx_efgh',
+          scope: 'session-context',
+          status: { state: 'stopped', reason: 'minter-left' },
+        },
+        // A list from a server newer than this CLI: an unknown scope and an unknown status shape print, never throw.
+        { ...ITEM, id: 'st-n1', tokenPrefix: 'guuey_new_ijkl', scope: 'some-later-scope', status: { state: 'paused' } },
+      ],
+    };
+    fetchMock.mockResolvedValue(jsonResponse(200, body));
+
+    await tokensList({});
+
+    const output = logs.join('\n');
+    expect(output).toContain('id st-c1 · scope session-context');
+    expect(output).toContain('id st-c2 · scope session-context');
+    expect(output).toContain('✗ stopped: minter-left');
+    expect(output).toContain('id st-n1 · scope some-later-scope');
   });
 });
 
