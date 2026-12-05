@@ -77,6 +77,23 @@ export type ServiceTokenStatus =
   | { state: 'active' }
   | { state: 'stopped'; reason: ServiceTokenStoppedReason };
 
+/**
+ * A stopped reason in a builder's words. The wire value is typed as today's closed set, but a NEWER server may send a
+ * reason this CLI does not know: that one prints verbatim, so the list still reads.
+ */
+export function stoppedText(reason: string): string {
+  switch (reason) {
+    case 'minter-left':
+      return 'stopped: the person who created it left the workspace';
+    case 'minter-not-admin':
+      return 'stopped: the person who created it is no longer a workspace admin';
+    case 'minter-not-owner':
+      return 'stopped: the person who created it no longer owns this app';
+    default:
+      return `stopped: ${reason}`;
+  }
+}
+
 export interface ServiceTokenItem {
   id: string;
   appId: string;
@@ -301,7 +318,7 @@ export async function tokensList(
         ? `✓ active, last used ${item.lastUsedAt}`
         : '✓ active, never used';
     // guuey#3972: a session-context token tied to a minter who lost their power over the app.
-    const stopped = item.status?.state === 'stopped' ? ` · ✗ stopped: ${item.status.reason}` : '';
+    const stopped = item.status?.state === 'stopped' ? ` · ✗ ${stoppedText(item.status.reason)}` : '';
     console.log(`  ${item.tokenPrefix}…  ${item.label}`);
     console.log(`    id ${item.id} · scope ${item.scope ?? 'deploy'} · created ${item.createdAt} · ${state}${stopped}`);
   }

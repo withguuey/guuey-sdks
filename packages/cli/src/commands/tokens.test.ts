@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 import {
   SERVICE_TOKEN_PREFIX_BY_SCOPE,
+  stoppedText,
   tokensCreate,
   tokensList,
   tokensRevoke,
@@ -302,7 +303,8 @@ describe('tokensList', () => {
     const output = logs.join('\n');
     expect(output).toContain('id st-c1 · scope session-context');
     expect(output).toContain('id st-c2 · scope session-context');
-    expect(output).toContain('✗ stopped: minter-left');
+    expect(output).toContain('✗ stopped: the person who created it left the workspace');
+    expect(output).not.toContain('minter-left');
     expect(output).toContain('id st-n1 · scope some-later-scope');
   });
 });
@@ -390,5 +392,18 @@ describe.skipIf(!haveWire)('tokens wire mirrors — sync guard against @guuey-pr
     expect(parseStringRecord(read(WIRE_TOKENS), 'SERVICE_TOKEN_PREFIX_BY_SCOPE')).toEqual(
       SERVICE_TOKEN_PREFIX_BY_SCOPE,
     );
+  });
+});
+
+describe('stoppedText: a stopped reason in a builder\'s words (guuey#3972)', () => {
+  it.each([
+    ['minter-left', 'stopped: the person who created it left the workspace'],
+    ['minter-not-admin', 'stopped: the person who created it is no longer a workspace admin'],
+    ['minter-not-owner', 'stopped: the person who created it no longer owns this app'],
+  ])('%s reads as plain words', (reason, text) => {
+    expect(stoppedText(reason)).toBe(text);
+  });
+  it('a reason this CLI does not know (a newer server) prints verbatim', () => {
+    expect(stoppedText('some-later-reason')).toBe('stopped: some-later-reason');
   });
 });
