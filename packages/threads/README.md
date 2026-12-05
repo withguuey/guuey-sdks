@@ -44,6 +44,14 @@ await store.appendMessage({
 const history = await store.loadHistory(threadId);
 ```
 
+`loadHistory(threadId)` returns the newest conversation rows, seq-ASC, up to
+512 KiB of model-visible text (`DEFAULT_HISTORY_TEXT_BYTES`) or 4,096 rows,
+whichever comes first. Over the HTTP binding it returns at most the server's
+200 rows, fewer if its byte cap binds first. Pass a `limit`
+(`loadHistory(threadId, 40)`) to keep a fixed row window, and
+`new ThreadStore(port, { historyTextBudget, onHistoryBound })` to set the
+budget or hear when it stopped a read. (Before 0.39 the default was 40 rows.)
+
 ```ts
 // your-binding.test.ts
 import { runThreadPersistenceContractSuite } from "@guuey/threads/testing";

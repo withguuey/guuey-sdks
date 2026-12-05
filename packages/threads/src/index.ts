@@ -49,6 +49,11 @@ export {
 } from "./item-size.js";
 export {
   ThreadStore,
+  DEFAULT_HISTORY_TEXT_BYTES,
+  HISTORY_READ_WINDOWS,
+  historyTextBytes,
+  type HistoryReadBound,
+  type ThreadStoreOptions,
   STORED_TURN_TOO_LARGE_CODE,
   STORED_TURN_UNSTORABLE_NUMBER_CODE,
   type AppendFoldInput,

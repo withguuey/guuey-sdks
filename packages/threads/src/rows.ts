@@ -470,7 +470,13 @@ export interface ThreadPersistencePort {
   writeTitle?(threadId: string, write: TitleWrite, guard?: TurnOwner): Promise<TitleWriteResult>;
   /** Put a ThreadMessage row (conditional — must reject a duplicate seq). */
   putMessage(row: ThreadMessageRow, guard?: TurnOwner): Promise<void>;
-  /** Up to `limit` most-recent messages for a thread, returned seq-ASCending. */
+  /**
+   * The newest min(`limit`, the thread's rows, this binding's own ceiling)
+   * messages for a thread, returned seq-ASCending. A binding may cap one
+   * answer (the HTTP binding's server answers at most 200 rows, fewer if its
+   * byte cap binds first); an answer shorter than `limit` is the end of what
+   * this binding gives, and `ThreadStore.loadHistory` stops reading there.
+   */
   listRecentMessages(threadId: string, limit: number): Promise<ThreadMessageRow[]>;
   /**
    * Existing message by (clientMessageId, threadId) for idempotency dedup: the

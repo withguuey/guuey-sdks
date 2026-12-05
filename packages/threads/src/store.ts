@@ -58,8 +58,60 @@ import {
   TurnOwnerGuardUnsupportedError,
 } from "./turn-owner.js";
 
-/** Max history messages fed back as context — bounds latency on long threads. */
-const DEFAULT_HISTORY_LIMIT = 40;
+/**
+ * The model-visible text a history read gathers when the caller names no row
+ * limit (guuey#4130), in UTF-8 bytes: the ONE home of the number the Router's
+ * prompt bound also uses (`CHAT_HISTORY_MAX_BYTES` there is this constant).
+ * It replaced the old 40-row window: a long thread replays what fits in text,
+ * not a fixed count of rows.
+ */
+export const DEFAULT_HISTORY_TEXT_BYTES = 524_288;
+
+/**
+ * The windows a history read with no row limit grows through, newest-first:
+ * each step asks the port for that many rows, and the read stops at the first
+ * step whose rows carry the text budget, or that the port answers short. The
+ * last step is the row ceiling (guuey#4130, BWL's yes 2026-12-05): a guard on
+ * a turn's read time for a thread of very short rows, about 100 times the old
+ * window, reported when it stops a read.
+ */
+export const HISTORY_READ_WINDOWS: readonly number[] = [64, 256, 1_024, 4_096];
+
+/** A row's model-visible text in UTF-8 bytes: the measure the text budget and the Router's prompt bound share. */
+export function historyTextBytes(text: string | null): number {
+  return UTF8.encode(text ?? "").length;
+}
+
+const UTF8 = new TextEncoder();
+
+/** Why a history read with no row limit stopped before the thread ran out of rows. */
+export interface HistoryReadBound {
+  /** `text`: the rows read carry the text budget. `rows`: the read reached the last window, the row ceiling. */
+  reason: "text" | "rows";
+  /** The rows the port returned on the last step (cards and non-conversation rows included). */
+  rowsRead: number;
+  /** The model-visible text those rows carry, in UTF-8 bytes. */
+  textBytes: number;
+  /** The last step's window. */
+  window: number;
+}
+
+/** Options for {@link ThreadStore}. Every option is additive: a store built with none behaves as documented. */
+export interface ThreadStoreOptions {
+  /**
+   * The text budget of a history read with no row limit, in UTF-8 bytes of
+   * model-visible text. Default {@link DEFAULT_HISTORY_TEXT_BYTES}. A host may
+   * set less for an agent with no resumed session, whose every turn replays it.
+   */
+  historyTextBudget?: number;
+  /**
+   * Called once when the text budget or the row ceiling stopped a history read
+   * (counts only). A short answer from the port is the end of what that
+   * binding gives, and calls nothing; a binding that bounds its own answer
+   * reports through its own hook.
+   */
+  onHistoryBound?: (bound: HistoryReadBound) => void;
+}
 
 const PREVIEW_MAX_LEN = 240;
 
@@ -314,7 +366,10 @@ function newThreadRow(id: string, input: { userId: string; appId: string; region
 }
 
 export class ThreadStore {
-  constructor(private readonly db: ThreadPersistencePort) {}
+  constructor(
+    private readonly db: ThreadPersistencePort,
+    private readonly options: ThreadStoreOptions = {},
+  ) {}
 
   /**
    * Make `owner` the thread's turn owner ({@link ThreadPersistencePort.claimTurnOwner}):
@@ -466,12 +521,40 @@ export class ThreadStore {
     return writeTitle.call(this.db, threadId, write);
   }
 
-  /** Prior messages for the thread (seq-ASC, capped to the most recent N). */
-  async loadHistory(
-    threadId: string,
-    limit: number = DEFAULT_HISTORY_LIMIT,
-  ): Promise<StoredHistoryMessage[]> {
-    const rows = await this.db.listRecentMessages(threadId, limit);
+  /**
+   * Prior messages for the thread, seq-ASC: the conversation the model is
+   * replayed.
+   *
+   * With `limit`, the most recent `limit` rows, exactly as before. Without it
+   * (guuey#4130), the newest rows up to the store's text budget: the read grows
+   * through {@link HISTORY_READ_WINDOWS} and stops at the first step whose rows
+   * carry the budget, that reaches the row ceiling, or that the port answers
+   * short. A port answers the newest min(n, the thread's rows, the binding's
+   * own ceiling); over the HTTP binding that ceiling is the server's 200 rows,
+   * fewer if its byte cap binds first. The answer can carry a little more text
+   * than the budget (the last step's rows are kept whole); the Router's prompt
+   * bound has the final word.
+   */
+  async loadHistory(threadId: string, limit?: number): Promise<StoredHistoryMessage[]> {
+    if (limit !== undefined) return this.conversationOf(await this.db.listRecentMessages(threadId, limit));
+    const budget = this.options.historyTextBudget ?? DEFAULT_HISTORY_TEXT_BYTES;
+    let conversation: StoredHistoryMessage[] = [];
+    for (const [step, window] of HISTORY_READ_WINDOWS.entries()) {
+      const rows = await this.db.listRecentMessages(threadId, window);
+      conversation = this.conversationOf(rows);
+      if (rows.length < window) break;
+      const textBytes = conversation.reduce((sum, m) => sum + historyTextBytes(m.text), 0);
+      const last = step === HISTORY_READ_WINDOWS.length - 1;
+      if (textBytes >= budget || last) {
+        this.options.onHistoryBound?.({ reason: textBytes >= budget ? "text" : "rows", rowsRead: rows.length, textBytes, window });
+        break;
+      }
+    }
+    return conversation;
+  }
+
+  /** The conversation rows of one read, as the history lane replays them. */
+  private conversationOf(rows: readonly ThreadMessageRow[]): StoredHistoryMessage[] {
     // This lane feeds the LLM prompt (sse-server → priorMessages →
     // worker <conversation_history>, which serializes {role, text} ONLY —
     // row `content` never reaches the model). Card rows are UI
