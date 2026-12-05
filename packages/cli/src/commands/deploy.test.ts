@@ -1351,6 +1351,65 @@ describe('deploy() — credential: "caller" requires an https:// url', () => {
   });
 });
 
+describe('deploy() — a framework no runtime serves ("vanilla", guuey#3497)', () => {
+  let dir: string;
+  let originalCwd: string;
+  let errSpy: MockInstance<typeof console.error>;
+  const REFUSAL = 'agent.framework: "vanilla" is not served yet';
+
+  function writeGuueyJson(framework: string): void {
+    writeFileSync(
+      join(dir, 'guuey.json'),
+      JSON.stringify({ schema: '1', appId: 'app-1', agent: { framework } }),
+    );
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'fixture', scripts: { build: 'tsup' } }));
+  }
+
+  beforeEach(() => {
+    originalCwd = process.cwd();
+    dir = mkdtempSync(join(tmpdir(), 'deploy-vanilla-test-'));
+    process.chdir(dir);
+    vi.mocked(resolveConfig).mockReturnValue({
+      host: 'https://platform.guuey.test',
+      apiUrl: 'https://api.guuey.test',
+      appId: 'app-1',
+    });
+    vi.mocked(loadProjectConfig).mockReturnValue(null);
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new ExitSignal(typeof code === 'number' ? code : undefined);
+    });
+    errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    rmSync(dir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+
+  it('refuses "vanilla" with the line that says what works today, before any network call or build', async () => {
+    writeGuueyJson('vanilla');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    await expect(deploy({ code: true, 'no-install': true })).rejects.toBeInstanceOf(ExitSignal);
+    const printed = errSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n');
+    expect(printed).toContain(REFUSAL);
+    expect(printed).toContain('Leave agent.framework unset (it defaults to claude-agent-sdk)');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(childProcessLog.calls).toEqual([]);
+  });
+
+  it('a served framework passes the gate', async () => {
+    writeGuueyJson('claude-agent-sdk');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      throw new Error(`stop after the gate: ${String(input)}`);
+    });
+    await deploy({ code: true, 'no-install': true }).catch(() => undefined);
+    const printed = errSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n');
+    expect(printed).not.toContain('is not served yet');
+  });
+});
+
 // A `federate: true` entry's token is minted for its exact resource, which must
 // be an https:// url ending in "/". Any other shape fails the mint every turn,
 // so it is refused before upload, after `${env.NAME}` resolution.

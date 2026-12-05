@@ -10,6 +10,8 @@ import {
   validateReservedServerNames,
   validateReservedPlatformNames,
   validateCallerCredentialHttps,
+  validateFrameworkServed,
+  UNSERVED_FRAMEWORKS,
   validateFederateResourceUrl,
   federateResourceCoversDial,
   validateToolGates,
@@ -1865,5 +1867,30 @@ describe('validateFederateResourceUrl', () => {
     const parsed = safeParseGuueyJson(stored);
     expect(parsed.success).toBe(true);
     if (parsed.success) expect(validateFederateResourceUrl(parsed.data.agent)).toHaveLength(1);
+  });
+});
+
+// ── validateFrameworkServed (guuey#3497: a deploy refuses a framework no runtime serves) ──
+
+describe('validateFrameworkServed', () => {
+  it('passes an absent framework, an absent agent and every served framework', () => {
+    expect(validateFrameworkServed(undefined)).toEqual([]);
+    expect(validateFrameworkServed({})).toEqual([]);
+    for (const framework of ['claude-agent-sdk', 'openai-agents-sdk', 'google-adk'] as const) {
+      expect(validateFrameworkServed({ framework })).toEqual([]);
+    }
+  });
+
+  it('refuses "vanilla" with one line that says what works today', () => {
+    const lines = validateFrameworkServed({ framework: 'vanilla' });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('agent.framework: "vanilla" is not served yet');
+    expect(lines[0]).toContain('Leave agent.framework unset (it defaults to claude-agent-sdk)');
+  });
+
+  it('names only frameworks the schema accepts, so a stored document that declares one still parses (N-1)', () => {
+    expect(UNSERVED_FRAMEWORKS).toEqual(['vanilla']);
+    const stored = safeParseGuueyJson({ schema: '1', agent: { framework: 'vanilla' } });
+    expect(stored.success).toBe(true);
   });
 });

@@ -52,6 +52,7 @@ import {
   validateCallerCredentialHttps,
   validateFederateResourceUrl,
   validateAgentEnvNotReserved,
+  validateFrameworkServed,
   validateToolGates,
   validateSubmittedToolGates,
   validateToolAllowlistsNotEmpty,
@@ -1052,6 +1053,7 @@ async function deployCode(opts: {
   exitOnCallerCredentialHttp(envResolvedDoc.doc.agent);
   exitOnFederateResourceUrl(envResolvedDoc.doc.agent);
   exitOnReservedEnvName(envResolvedDoc.doc.agent);
+  exitOnFrameworkUnserved(envResolvedDoc.doc.agent);
 
   const secretViolations = validateNoLiteralSecrets(doc.agent);
   if (secretViolations.length > 0) {
@@ -1892,6 +1894,18 @@ function exitOnCallerCredentialHttp(agent: GuueyJsonV1['agent']): void {
 /** Refuse a `federate: true` entry whose minted resource the mint refuses: not an https:// url ending in "/", or not the server it dials (both deploy paths). */
 function exitOnFederateResourceUrl(agent: GuueyJsonV1['agent']): void {
   const violations = validateFederateResourceUrl(agent);
+  if (violations.length > 0) {
+    out.error(violations.map((v) => `  - ${v}`).join('\n'));
+    process.exit(1);
+  }
+}
+
+/**
+ * Refuse a framework no guuey runtime serves (guuey#3497: "vanilla"), both deploy paths. Loading the file never refuses it (an
+ * app stored with it still loads, lists and undeploys); cliApi refuses the same document server side for an older CLI.
+ */
+function exitOnFrameworkUnserved(agent: GuueyJsonV1['agent']): void {
+  const violations = validateFrameworkServed(agent);
   if (violations.length > 0) {
     out.error(violations.map((v) => `  - ${v}`).join('\n'));
     process.exit(1);
