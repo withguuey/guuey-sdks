@@ -5,10 +5,11 @@
  *
  * Mutants (each one edit to `store.ts`, run against the row named; each must turn it red):
  *   H1  the default restored to one 40-row read                       -> "a 60-row thread replays all 60 rows"
- *   H2  the growth stopped after its first window                     -> "a 60-row thread ..." (64 rows suffice) and
- *                                                                        "the row ceiling stops a thread of 5,000 short rows"
+ *   H2  the growth stopped after its first window                     -> "a long thread grows through the windows ..."
  *   H3  the text measure counting card rows                           -> "card rows carry no text into the budget"
- *   H4  the row ceiling removed                                       -> "the row ceiling stops ..." (its call guard)
+ *   H4  the row ceiling removed                                       -> "the row ceiling stops a thread of 5,000 short rows ..."
+ *   (The Router's mutants R1-R3, the byte budget, the per-framework budget and the window line, are listed beside its tests in
+ *   chat-history-bound.test.ts.)
  *   H5  a short answer treated as "keep growing"                      -> "a binding that answers short ends the read there"
  */
 import { describe, expect, it } from "vitest";
