@@ -46,14 +46,11 @@ import { AGENT_SIZES } from './hosting.js';
 import { isValidColocatedServerName } from './colocated.js';
 
 /**
- * The framework values guuey.json accepts. The pod runtime selects the
- * matching `@guuey/framework-*` adapter at boot.
- *
- * `vanilla` (a worker that brings its own loop) still PARSES, because stored
- * data is a wire: an app already stored with it must load, list and undeploy.
- * But no guuey runtime serves it today (the Router has no normalizer for it
- * and refuses every invoke), so a NEW deploy refuses it: see
- * {@link UNSERVED_FRAMEWORKS} and {@link validateFrameworkServed} (guuey#3497).
+ * Supported framework adapters. The pod runtime selects the matching
+ * `@guuey/framework-*` adapter at boot. `vanilla` skips the framework
+ * layer entirely — the agent loop is the bare Anthropic Messages API
+ * call with manual MCP tool wiring. Useful for benchmarking and for
+ * adapters not yet built.
  */
 export const AGENT_FRAMEWORKS = [
   'claude-agent-sdk',
@@ -62,29 +59,6 @@ export const AGENT_FRAMEWORKS = [
   'vanilla',
 ] as const;
 export type AgentFramework = (typeof AGENT_FRAMEWORKS)[number];
-
-/**
- * guuey#3497: the frameworks guuey.json accepts but no guuey runtime serves.
- * A deploy refuses them (`guuey deploy` client side, cliApi server side, so an
- * older CLI or a direct API call is refused too); loading a stored document
- * never does.
- */
-export const UNSERVED_FRAMEWORKS: readonly AgentFramework[] = ['vanilla'];
-
-/**
- * guuey#3497: the deploy-time refusal for a framework no runtime serves. Run
- * it only on a NEWLY submitted document (a deploy body, a reconcile's
- * artifacts), never on a stored one. Returns the builder's lines (empty =
- * servable); the line says what works today.
- */
-export function validateFrameworkServed(agent: Pick<GuueyAgent, 'framework'> | undefined): string[] {
-  const framework = agent?.framework;
-  if (framework === undefined || !UNSERVED_FRAMEWORKS.includes(framework)) return [];
-  return [
-    `agent.framework: "${framework}" is not served yet: no guuey runtime runs it, so every turn would fail. ` +
-      'Leave agent.framework unset (it defaults to claude-agent-sdk) and stream `text` from your worker.',
-  ];
-}
 
 /**
  * Static header map — forwarded on every request. Values may use `${env.NAME}`
