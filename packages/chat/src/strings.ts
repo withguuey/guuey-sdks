@@ -550,7 +550,7 @@ export const defaultChatStrings: ChatStrings = {
   errorResourceExhausted:
     "This conversation hit a temporary capacity limit and was stopped safely. Please try again in a moment.",
   errorPodSaturated: "High demand right now. Please try again in a moment.",
-  errorDraining: "This agent is restarting. Please try again in a moment.",
+  errorDraining: "This agent is briefly unavailable. Please try again in a moment.",
   errorWakeTimedOut: WAKE_TIMED_OUT_MESSAGE,
   errorSessionBusy: "The agent is still answering a message. Try again in a few seconds.",
   errorInterrupted: "This reply was cut off before it finished. Please try again.",

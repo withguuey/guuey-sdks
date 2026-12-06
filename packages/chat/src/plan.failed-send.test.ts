@@ -46,7 +46,7 @@ describe("guuey#2604: a refused send is one state", () => {
     });
   });
 
-  it("DRAINING: no error item; the bubble carries the restarting line, never the pod's envelope", () => {
+  it("DRAINING: no error item; the bubble carries the briefly-unavailable line, never the pod's envelope", () => {
     const policy = calmPolicy();
     const { items } = planTranscript(inputs("DRAINING", "failed"), policy);
     expect(errorItems(items)).toHaveLength(0);
