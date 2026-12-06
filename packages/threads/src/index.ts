@@ -56,6 +56,8 @@ export {
   type ElidedToolInput,
   type AppendMessageInput,
   type AppendMessageResult,
+  type AdoptMintedThreadInput,
+  type AdoptMintedThreadOutcome,
   type EnsureThreadInput,
 } from "./store.js";
 export { InMemoryThreadPersistence } from "./in-memory.js";

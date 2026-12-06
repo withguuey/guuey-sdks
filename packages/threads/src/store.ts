@@ -73,6 +73,23 @@ export interface EnsureThreadInput {
   region: string;
 }
 
+/**
+ * A thread whose id the execution door already minted (the shared Router's first-contact turn, #4348): the Router
+ * creates its row under exactly that id, or adopts the row that is there when it is this person's, in this app, open.
+ */
+export interface AdoptMintedThreadInput {
+  /** The id the door minted. Never client-chosen. */
+  threadId: string;
+  /** The turn's resolved end-user id. */
+  userId: string;
+  appId: string;
+  /** Region pin for a row this call creates. */
+  region: string;
+}
+
+/** What {@link ThreadStore.adoptMintedThread} did: made the row, found this person's open row, or refused it. */
+export type AdoptMintedThreadOutcome = "created" | "adopted" | "refused";
+
 export interface AppendMessageInput {
   threadId: string;
   userId: string;
@@ -266,6 +283,36 @@ interface PlannedRow {
 // ThreadStore — the logic.
 // ───────────────────────────────────────────────────────────────────────
 
+/** The one "this person's open thread, in this app" check: {@link ThreadStore.ensureThread} and adoption share it. */
+function isOpenThreadOf(row: ThreadRow | undefined, userId: string, appId: string): row is ThreadRow {
+  return row !== undefined && row.userId === userId && row.appId === appId && threadClosure(row) === undefined;
+}
+
+/** An existing row under a minted id: adopted only when it is this person's open thread in this app. */
+function adoptionOf(row: ThreadRow, input: AdoptMintedThreadInput): AdoptMintedThreadOutcome {
+  return isOpenThreadOf(row, input.userId, input.appId) ? "adopted" : "refused";
+}
+
+/** A new thread's row: the one place its defaults live ({@link ThreadStore.ensureThread}, {@link ThreadStore.adoptMintedThread}). */
+function newThreadRow(id: string, input: { userId: string; appId: string; region: string }): ThreadRow {
+  const now = new Date().toISOString();
+  return {
+    id,
+    userId: input.userId,
+    appId: input.appId,
+    servingRegion: input.region,
+    title: DEFAULT_THREAD_TITLE,
+    status: 'active',
+    pinned: false,
+    lastSeq: 0,
+    lastMessageAt: now,
+    lastMessagePreview: '',
+    threadMode: 'single',
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 export class ThreadStore {
   constructor(private readonly db: ThreadPersistencePort) {}
 
@@ -332,34 +379,42 @@ export class ThreadStore {
       const existing = await this.db.getThread(input.threadId);
       // The app wall: the same person (one Guuey sub, or one BYO subject across an issuer's apps) replaying another
       // app's thread id mints fresh here, exactly as another person's does, so no app reads or extends another's thread.
-      if (
-        existing &&
-        existing.userId === input.userId &&
-        existing.appId === input.appId &&
-        threadClosure(existing) === undefined
-      ) {
+      if (isOpenThreadOf(existing, input.userId, input.appId)) {
         return existing.id;
       }
       // Not found, owned by a different identity or app, OR closed → fall through, mint fresh.
     }
-    const now = new Date().toISOString();
-    const row: ThreadRow = {
-      id: randomUUID(),
-      userId: input.userId,
-      appId: input.appId,
-      servingRegion: input.region,
-      title: DEFAULT_THREAD_TITLE,
-      status: 'active',
-      pinned: false,
-      lastSeq: 0,
-      lastMessageAt: now,
-      lastMessagePreview: '',
-      threadMode: 'single',
-      createdAt: now,
-      updatedAt: now,
-    };
+    const row = newThreadRow(randomUUID(), input);
     await this.db.createThread(row);
     return row.id;
+  }
+
+  /**
+   * #4348: the row for a thread id the execution door MINTED (the shared Router's first-contact turn). Unlike
+   * {@link ensureThread}, the id is never replaced:
+   * - a row with that id, of this `userId` AND this `appId`, open → `adopted` (nothing is written);
+   * - a row with that id of anyone else, another app, or closed → `refused` (nothing is written): a row made under a
+   *   predicted id is never adopted;
+   * - no row → it is created under exactly that id with {@link ensureThread}'s defaults → `created`. On a guarded view
+   *   ({@link forTurnOwner}) the row is born claimed by that owner.
+   *
+   * A create that rejects (a racing create of the same id, which the binding's conditional create refuses) is read
+   * once more and decided as above; when the row is still absent, the create's own error is rethrown.
+   */
+  async adoptMintedThread(input: AdoptMintedThreadInput): Promise<AdoptMintedThreadOutcome> {
+    if (typeof input.threadId !== "string" || input.threadId.length === 0) {
+      throw new TypeError("adoptMintedThread: threadId must be a non-empty string");
+    }
+    const existing = await this.db.getThread(input.threadId);
+    if (existing !== undefined) return adoptionOf(existing, input);
+    try {
+      await this.db.createThread(newThreadRow(input.threadId, input));
+    } catch (err) {
+      const raced = await this.db.getThread(input.threadId);
+      if (raced === undefined) throw err;
+      return adoptionOf(raced, input);
+    }
+    return "created";
   }
 
   /**
