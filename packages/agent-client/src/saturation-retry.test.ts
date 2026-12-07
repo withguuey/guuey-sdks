@@ -419,3 +419,151 @@ describe("withSaturationRetry — DRAINING: one retry after the hinted wait (guu
     expect(f.calls()).toBe(1);
   });
 });
+
+describe("withSaturationRetry — SESSION_UNAVAILABLE marked resendSafe: backed-off retries within 15 s of waiting", () => {
+  function unavailable(retryAfterSeconds?: number, resendSafe: boolean = true): AgentResponseError {
+    return new AgentResponseError(
+      "This conversation is briefly unavailable. Try again in a few seconds.",
+      503,
+      AGENT_ERROR_CODES.SESSION_UNAVAILABLE,
+      retryAfterSeconds,
+      false,
+      resendSafe,
+    );
+  }
+
+  /** A transport that throws each queued error in turn, then yields "ok". */
+  function scripted(errors: AgentResponseError[]): { calls: () => number; t: (req: InvokeRequest) => AsyncGenerator<string> } {
+    let calls = 0;
+    return {
+      calls: () => calls,
+      t: async function* (_req: InvokeRequest) {
+        const err = errors[calls];
+        calls += 1;
+        if (err !== undefined) throw err;
+        yield "ok";
+      },
+    };
+  }
+
+  function recording(): { sleeps: number[]; sleep: (ms: number) => Promise<void> } {
+    const sleeps: number[] = [];
+    return {
+      sleeps,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    };
+  }
+
+  it("without the Router's resendSafe marker it is never re-sent: a post-admit refusal surfaces at once", async () => {
+    const f = scripted([unavailable(1, false)]);
+    const r = recording();
+    await expect(drain(withSaturationRetry(f.t, { sleep: r.sleep })(REQ))).rejects.toMatchObject({
+      code: AGENT_ERROR_CODES.SESSION_UNAVAILABLE,
+      resendSafe: false,
+    });
+    expect(r.sleeps).toEqual([]);
+    expect(f.calls()).toBe(1);
+  });
+
+  it("a marked run still stops at the first unmarked refusal", async () => {
+    const f = scripted([unavailable(1), unavailable(5, false)]);
+    const r = recording();
+    await expect(drain(withSaturationRetry(f.t, { sleep: r.sleep })(REQ))).rejects.toMatchObject({
+      code: AGENT_ERROR_CODES.SESSION_UNAVAILABLE,
+    });
+    expect(r.sleeps).toEqual([1000]);
+    expect(f.calls()).toBe(2);
+  });
+
+  it("a contended conversation goes through after the Router's 1 s hint, with no capacity callback", async () => {
+    const f = scripted([unavailable(1)]);
+    const r = recording();
+    const waits: unknown[] = [];
+    const wrapped = withSaturationRetry(f.t, { sleep: r.sleep, onSaturationWait: (info) => waits.push(info) });
+    expect(await drain(wrapped(REQ))).toEqual(["ok"]);
+    expect(f.calls()).toBe(2);
+    expect(r.sleeps).toEqual([1000]);
+    expect(waits).toEqual([]);
+  });
+
+  it("a run of 1 s hints backs off 1, 2, 4, 8 s and then surfaces: 15 s of waiting, five sends", async () => {
+    const f = scripted(Array.from({ length: 6 }, () => unavailable(1)));
+    const r = recording();
+    const wrapped = withSaturationRetry(f.t, { sleep: r.sleep });
+    await expect(drain(wrapped(REQ))).rejects.toMatchObject({ code: AGENT_ERROR_CODES.SESSION_UNAVAILABLE, status: 503 });
+    expect(r.sleeps).toEqual([1000, 2000, 4000, 8000]);
+    expect(f.calls()).toBe(5);
+  });
+
+  it("the fourth retry still goes through inside the budget", async () => {
+    const f = scripted(Array.from({ length: 4 }, () => unavailable(1)));
+    const r = recording();
+    const wrapped = withSaturationRetry(f.t, { sleep: r.sleep });
+    expect(await drain(wrapped(REQ))).toEqual(["ok"]);
+    expect(r.sleeps).toEqual([1000, 2000, 4000, 8000]);
+    expect(f.calls()).toBe(5);
+  });
+
+  it("a 5 s hint is honoured, then the floor (all waited + 1 s) takes over: 5, 6 s, then the third refusal surfaces", async () => {
+    const f = scripted(Array.from({ length: 5 }, () => unavailable(5)));
+    const r = recording();
+    const wrapped = withSaturationRetry(f.t, { sleep: r.sleep });
+    await expect(drain(wrapped(REQ))).rejects.toMatchObject({ code: AGENT_ERROR_CODES.SESSION_UNAVAILABLE });
+    expect(r.sleeps).toEqual([5000, 6000]);
+    expect(f.calls()).toBe(3);
+  });
+
+  it("no hint backs off from 1 s; a hint past the budget surfaces at once, without a wait", async () => {
+    const none = scripted([unavailable(undefined), unavailable(undefined)]);
+    const r1 = recording();
+    expect(await drain(withSaturationRetry(none.t, { sleep: r1.sleep })(REQ))).toEqual(["ok"]);
+    expect(r1.sleeps).toEqual([1000, 2000]);
+
+    const outsized = scripted([unavailable(60)]);
+    const r2 = recording();
+    await expect(drain(withSaturationRetry(outsized.t, { sleep: r2.sleep })(REQ))).rejects.toMatchObject({
+      code: AGENT_ERROR_CODES.SESSION_UNAVAILABLE,
+    });
+    expect(r2.sleeps).toEqual([]);
+    expect(outsized.calls()).toBe(1);
+  });
+
+  it("has its own budget: it spends neither the capacity, busy nor drain retries, nor they its", async () => {
+    const busy = new AgentResponseError("busy", 409, AGENT_ERROR_CODES.SESSION_BUSY, 5);
+    const draining = new AgentResponseError("draining", 503, AGENT_ERROR_CODES.DRAINING, 15);
+    const f = scripted([unavailable(1), saturated(), busy, draining, unavailable(1)]);
+    const r = recording();
+    const wrapped = withSaturationRetry(f.t, { sleep: r.sleep });
+    expect(await drain(wrapped(REQ))).toEqual(["ok"]);
+    expect(f.calls()).toBe(6);
+    expect(r.sleeps).toEqual([1000, 1000, 5000, 15000, 2000]);
+  });
+
+  it("never re-sends once a chunk has streamed", async () => {
+    let calls = 0;
+    const midStream = async function* (_req: InvokeRequest): AsyncGenerator<string> {
+      calls += 1;
+      yield "partial";
+      throw unavailable(1);
+    };
+    const wrapped = withSaturationRetry(midStream, { sleep: instantSleep });
+    await expect(drain(wrapped(REQ))).rejects.toMatchObject({ code: AGENT_ERROR_CODES.SESSION_UNAVAILABLE });
+    expect(calls).toBe(1);
+  });
+
+  it("an abort during the wait surfaces the refusal without a second send", async () => {
+    const controller = new AbortController();
+    const f = scripted([unavailable(1)]);
+    const wrapped = withSaturationRetry(f.t, {
+      sleep: async () => {
+        controller.abort();
+      },
+    });
+    await expect(drain(wrapped({ ...REQ, signal: controller.signal }))).rejects.toMatchObject({
+      code: AGENT_ERROR_CODES.SESSION_UNAVAILABLE,
+    });
+    expect(f.calls()).toBe(1);
+  });
+});

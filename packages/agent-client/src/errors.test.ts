@@ -85,6 +85,38 @@ describe("agentResponseErrorFrom — the one Response → error builder", () => 
     expect(err.waking).toBe(false);
   });
 
+  it("reads resendSafe only as a literal true; a Router that predates it (no key) reads false (#4384)", async () => {
+    const marked = await agentResponseErrorFrom(
+      new Response(JSON.stringify({ code: "SESSION_UNAVAILABLE", message: "m", resendSafe: true }), {
+        status: 503,
+        headers: { "Retry-After": "1" },
+      }),
+    );
+    expect(marked.resendSafe).toBe(true);
+    expect(marked.code).toBe("SESSION_UNAVAILABLE");
+    expect(marked.retryAfterSeconds).toBe(1);
+    for (const body of [
+      '{"code":"SESSION_UNAVAILABLE","message":"m"}',
+      '{"code":"SESSION_UNAVAILABLE","message":"m","resendSafe":false}',
+      '{"code":"SESSION_UNAVAILABLE","message":"m","resendSafe":"true"}',
+      '{"code":"SESSION_UNAVAILABLE","message":"m","resendSafe":1}',
+      "not json",
+    ]) {
+      expect((await agentResponseErrorFrom(new Response(body, { status: 503 }))).resendSafe, body).toBe(false);
+    }
+  });
+
+  it("an unknown extra key in the refusal body is never fatal: the known fields still read (N-1)", async () => {
+    const err = await agentResponseErrorFrom(
+      new Response(JSON.stringify({ code: "SESSION_UNAVAILABLE", message: "m", resendSafe: true, someFutureField: { a: 1 } }), {
+        status: 503,
+      }),
+    );
+    expect(err.code).toBe("SESSION_UNAVAILABLE");
+    expect(err.message).toBe("m");
+    expect(err.resendSafe).toBe(true);
+  });
+
   it("reads a plain { error } body's sentence as the message, with no code (the guuey dev server's shape)", async () => {
     const err = await agentResponseErrorFrom(
       new Response(JSON.stringify({ error: "body.input must be a string" }), { status: 400, headers: { "Content-Type": "application/json" } }),

@@ -77,6 +77,14 @@ const SESSION_BUSY_FALLBACK_DELAY_SECONDS = 5;
 const DRAINING_FALLBACK_DELAY_SECONDS = 15;
 
 /**
+ * The longest a turn spends waiting out `SESSION_UNAVAILABLE` refusals, summed
+ * over its waits. The Router answers it while the conversation's owner is
+ * briefly contended or settling (`Retry-After` 1 s or 5 s), which clears in
+ * seconds; past this budget the refusal surfaces and the visitor's Retry stays.
+ */
+const SESSION_UNAVAILABLE_BUDGET_SECONDS = 15;
+
+/**
  * How long to wait before a retry, in milliseconds: the refusal's
  * `Retry-After`, else the arm's own fallback, under the one ceiling both arms
  * share.
@@ -177,6 +185,18 @@ const MAX_SATURATION_RETRIES = 5;
  * a conversation that stays busy surfaces its refusal. It never fires
  * `onSaturationWait`, which speaks of capacity, not of this conversation.
  *
+ * `SESSION_UNAVAILABLE` (503 + `Retry-After`) means the conversation is
+ * briefly unavailable: its owner is contended or settling. The Router also
+ * sends it AFTER admitting a turn it then retracts, and a same-request re-send
+ * there can never be admitted (the controller keeps the retracted turn). So it
+ * is re-sent ONLY when the refusal carries `resendSafe: true`
+ * ({@link AgentResponseError.resendSafe}), the Router's word that nothing was
+ * admitted or written; without it the refusal surfaces at once, as from every
+ * Router that predates the marker. It is retried on its own budget: each wait is the hint
+ * (1 s when none) but at least all it has waited so far plus 1 s (1, 2, 4,
+ * 8 s under 1 s hints), and the waits together stay within 15 s. The refusal
+ * that would overrun the budget surfaces. It never fires `onSaturationWait`.
+ *
  * At most `attempts` retries, one budget across both capacity codes: the
  * refusal after the last retry propagates as {@link AgentResponseError}, so a
  * genuinely overloaded agent surfaces instead of looping. Nothing is
@@ -204,6 +224,7 @@ export function withSaturationRetry(
     let capacityRetries = 0;
     let busyRetried = false;
     let drainRetried = false;
+    let unavailableWaitedSeconds = 0;
     for (;;) {
       let yielded = false;
       try {
@@ -225,6 +246,14 @@ export function withSaturationRetry(
         } else if (err.code === AGENT_ERROR_CODES.DRAINING && !drainRetried) {
           drainRetried = true;
           waitMs = retryDelayMs(err.retryAfterSeconds, DRAINING_FALLBACK_DELAY_SECONDS);
+        } else if (err.code === AGENT_ERROR_CODES.SESSION_UNAVAILABLE && err.resendSafe) {
+          // The hint (1 s when none), but never less than all this turn has waited on it plus 1 s, so a run of 1 s
+          // hints backs off 1, 2, 4, 8 s instead of sending fifteen times under the contention that caused it. The
+          // wait that would carry the total past the budget is not taken: the refusal surfaces.
+          const seconds = Math.max(err.retryAfterSeconds ?? 1, unavailableWaitedSeconds + 1);
+          unavailableWaitedSeconds += seconds;
+          if (unavailableWaitedSeconds > SESSION_UNAVAILABLE_BUDGET_SECONDS) throw err;
+          waitMs = seconds * 1000;
         } else {
           throw err;
         }

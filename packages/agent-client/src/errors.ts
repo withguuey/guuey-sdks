@@ -49,6 +49,14 @@ export class AgentResponseError extends Error {
      * {@link isWakingRefusal}.
      */
     readonly waking?: boolean,
+    /**
+     * Whether the refusal's body carried `resendSafe: true`: the Router vouches
+     * that sending this exact request again (same body, same
+     * `clientMessageId`) is a fresh admission that duplicates nothing. Only
+     * `true` counts; an older Router never sends it, so its refusals are never
+     * re-sent on this ground. {@link agentResponseErrorFrom} always sets it.
+     */
+    readonly resendSafe?: boolean,
   ) {
     super(message);
     this.name = "AgentResponseError";
@@ -140,8 +148,9 @@ export function hasWakingMarker(resp: Response): boolean {
  * the pod's `{ code, message }` when the body is that JSON envelope, else a
  * plain `{ error }` body's sentence as the message (the released `guuey dev`
  * server answers in that shape, with no code), else the bare
- * `agent responded <status>`; the `Retry-After` hint, and `waking` — true
- * only for a 503 whose {@link WAKING_HEADER} is `1`.
+ * `agent responded <status>`; the `Retry-After` hint; `waking` — true
+ * only for a 503 whose {@link WAKING_HEADER} is `1`; and `resendSafe` — true
+ * only when the body says `resendSafe: true`.
  *
  * The one place an invoke refusal becomes this error, so every transport
  * (the web stream, a host's own `fetch`) reads the same fields the same way
@@ -154,7 +163,9 @@ export async function agentResponseErrorFrom(resp: Response): Promise<AgentRespo
   const body: unknown = await resp.json().catch(() => null);
   let message = `agent responded ${resp.status}`;
   let code: string | undefined;
+  let resendSafe = false;
   if (body !== null && typeof body === "object") {
+    resendSafe = Reflect.get(body, "resendSafe") === true;
     if ("message" in body && typeof body.message === "string" && body.message) {
       message = body.message;
     } else if ("error" in body && typeof body.error === "string" && body.error) {
@@ -172,6 +183,7 @@ export async function agentResponseErrorFrom(resp: Response): Promise<AgentRespo
     code,
     parseRetryAfterSeconds(resp.headers.get("Retry-After")),
     hasWakingMarker(resp),
+    resendSafe,
   );
 }
 

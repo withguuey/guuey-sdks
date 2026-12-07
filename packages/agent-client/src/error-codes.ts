@@ -133,7 +133,11 @@ export const AGENT_ERROR_CODES = {
   SESSION_BUSY: "SESSION_BUSY",
   /**
    * The conversation is briefly unavailable. A 503 carrying a `Retry-After`
-   * hint. Not retried by this SDK.
+   * hint. The SDK's web transport re-sends it only when the body says
+   * `resendSafe: true` (the Router's word that nothing was admitted or
+   * written), on its own budget (`withSaturationRetry`: the hint, but at least
+   * all waited so far plus 1 s, within 15 s of waiting); a conversation still unavailable
+   * then surfaces it. Without the marker it surfaces at once.
    */
   SESSION_UNAVAILABLE: "SESSION_UNAVAILABLE",
   /**
