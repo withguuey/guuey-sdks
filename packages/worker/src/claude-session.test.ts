@@ -183,7 +183,7 @@ describe("the block equals the host's canonical form", () => {
         model: sha256OfFields(["model", "claude-opus-5-5"]),
         permissionMode: sha256OfFields(["permissionMode", "canUseTool"]),
         tools: sha256OfFields(["tools", "a", "b", "allowed", "mcp__todo", "disallowed", "mcp__todo__drop"]),
-        mcpConfig: sha256OfFields(["mcp", "local", "stdio", "", "todo", "http", "https://todo.example/mcp"]),
+        mcpConfig: sha256OfFields(["mcp", "local", "stdio", "todo", "http"]),
       },
       promptSha: hashUserBlocks(CONTENT),
       promptBytes: Buffer.byteLength(CONTENT.map((b) => b.text).join(""), "utf8"),

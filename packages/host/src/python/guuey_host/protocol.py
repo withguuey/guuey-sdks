@@ -58,7 +58,7 @@ SUSPEND_ENVELOPE_MAX_BYTES: Final = 2 * 1024 * 1024
 CLI_SESSION_CAPABILITY: Final = "cli-session.v1"
 """Capability: this host runs the invoke's ``cliSession`` and reports ``WorkerHelloEvent.cli_session``."""
 
-CLI_SESSION_HASH_VERSION: Final = 1
+CLI_SESSION_HASH_VERSION: Final = 2
 """The form of ``@guuey/host``'s content hash; bumped whenever that form changes."""
 
 SDK_SESSION_CAPABILITY: Final = "sdk-session.v1"

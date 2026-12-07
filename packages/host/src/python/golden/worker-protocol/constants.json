@@ -4,7 +4,7 @@
   "HOST_SUSPEND_CAPABILITY": "host.suspend.v1",
   "TOOL_GATES_CAPABILITY": "tool-gates.v1",
   "CLI_SESSION_CAPABILITY": "cli-session.v1",
-  "CLI_SESSION_HASH_VERSION": 1,
+  "CLI_SESSION_HASH_VERSION": 2,
   "CLI_SESSION_RESUME_FAILED": "cli_session_resume_failed",
   "SDK_SESSION_CAPABILITY": "sdk-session.v1",
   "SDK_SESSION_HASH_VERSION": 1,

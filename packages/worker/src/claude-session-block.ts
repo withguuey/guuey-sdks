@@ -37,9 +37,17 @@ export interface ClaudeSessionHeader {
   readonly disallowedTools?: readonly string[];
 }
 
-/** One MCP server as passed to the SDK: only its transport and URL are hashed, never a header. */
+/**
+ * One MCP server as passed to the SDK: only its NAME (the key) and its transport type are hashed, never a header and
+ * never the URL (guuey#4386, hash form 2).
+ */
 export interface ClaudeSessionServer {
   readonly type?: string;
+  /**
+   * Accepted, never hashed. A relayed runtime hands each turn a new capability URL for the same server (the shared
+   * Router's MCP relay mints one per turn), so a URL is a per-turn credential, not the server's identity: hashing it
+   * reset every resumed session of every app with an MCP server.
+   */
   readonly url?: string;
 }
 
@@ -66,7 +74,8 @@ export function cliProjectSlug(cwd: string): string {
 
 /**
  * One sha per agent-configuration field passed to the SDK (B-3; all four are `agent-config`-only, B3 v1.8 item 3).
- * Each is a fixed canonical form: sorted names, the MCP servers by name with their transport and URL, never a header.
+ * Each is a fixed canonical form: sorted names, the MCP servers by name with their transport type (never a URL, never a
+ * header: guuey#4386).
  */
 export function claudeHeaderShas(
   header: ClaudeSessionHeader,
@@ -86,7 +95,7 @@ export function claudeHeaderShas(
       "mcp",
       ...Object.keys(servers).sort().flatMap((name) => {
         const s = servers[name];
-        return [name, typeof s?.type === "string" ? s.type : "", typeof s?.url === "string" ? s.url : ""];
+        return [name, typeof s?.type === "string" ? s.type : ""];
       }),
     ]),
   };

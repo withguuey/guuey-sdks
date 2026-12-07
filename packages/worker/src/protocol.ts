@@ -656,7 +656,8 @@ export const CLI_SESSION_CAPABILITY = "cli-session.v1";
  * of which blocks, in which order, length-prefixed how. Bumped whenever that form changes, so a Router comparing
  * values of two forms resets the thread benignly instead of reading the change as a tamper.
  */
-export const CLI_SESSION_HASH_VERSION = 1;
+// 2 (guuey#4386): an MCP server hashes as its name and transport type; form 1 also hashed its URL.
+export const CLI_SESSION_HASH_VERSION = 2;
 
 /**
  * Capability: this host runs the invoke's {@link Invoke.cliSession} against an SDK's own session store (a `start`
