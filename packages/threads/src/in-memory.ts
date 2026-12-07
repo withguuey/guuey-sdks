@@ -16,6 +16,7 @@ import {
 import { TURN_OWNER_EVICTED_EXECUTION_ID, TurnOwnerSupersededError } from "./turn-owner.js";
 import type {
   ClaimTurnOwnerOutcome,
+  ClientMessageIdHit,
   EvictTurnOwnerOutcome,
   ThreadClosure,
   ThreadMessageRow,
@@ -177,10 +178,13 @@ export class InMemoryThreadPersistence implements ThreadPersistencePort {
   async findByClientMessageId(
     threadId: string,
     clientMessageId: string,
-  ): Promise<ThreadMessageRow | undefined> {
-    return this.messages.find(
+  ): Promise<ClientMessageIdHit | undefined> {
+    const row = this.messages.find(
       (m) => m.threadId === threadId && m.clientMessageId === clientMessageId,
     );
+    return row === undefined
+      ? undefined
+      : { threadId: row.threadId, clientMessageId: row.clientMessageId, seq: row.seq, at: row.at };
   }
 
   async getSnapshot(threadId: string): Promise<ThreadSnapshotRow | undefined> {

@@ -9,7 +9,8 @@ import { describe, expect, it, vi } from "vitest";
 import { HttpThreadPersistence, HttpThreadStoreError } from "./http.js";
 import { ThreadClosedError } from "./closed.js";
 import { threadSealState } from "./seal.js";
-import type { ThreadMessageRow, ThreadRow, ThreadSnapshotRow } from "./rows.js";
+import type { ClientMessageIdHit, ThreadMessageRow, ThreadRow, ThreadSnapshotRow } from "./rows.js";
+import { readThreadMessageRow } from "./http-read.js";
 
 interface Call {
   url: string;
@@ -173,6 +174,9 @@ const MESSAGE: ThreadMessageRow = {
   event: { type: "handoff", question: "a human?", contactEmail: "a@b.c" },
 };
 
+/** What the idempotency lookup answers for MESSAGE: its identity and seq, nothing of its content. */
+const HIT: ClientMessageIdHit = { threadId: MESSAGE.threadId, clientMessageId: MESSAGE.clientMessageId, seq: MESSAGE.seq, at: MESSAGE.at };
+
 const SNAPSHOT: ThreadSnapshotRow = {
   threadId: "t1",
   userId: "byo_x",
@@ -214,7 +218,8 @@ describe("HttpThreadPersistence — every answer is read, never assumed (guuey#2
       closedMessage: "done",
     });
     expect(await c.listRecentMessages("t1", 10)).toEqual([MESSAGE]);
-    expect(await c.findByClientMessageId("t1", "c3")).toEqual(MESSAGE);
+    // The idempotency lookup answers the hit only (ClientMessageIdHit), whatever else the server sent.
+    expect(await c.findByClientMessageId("t1", "c3")).toEqual(HIT);
     expect(await c.getSnapshot("t1")).toEqual(SNAPSHOT);
     expect(await c.incrementSeq("t1", "p", "2026-08-17T00:00:00.000Z")).toBe(4);
   });
@@ -267,7 +272,7 @@ describe("HttpThreadPersistence — every answer is read, never assumed (guuey#2
 
   it("a non-boolean untrustedOrigin would read as trusted if dropped, so that row is refused", async () => {
     const origin = await refusal(
-      client(scripted([ok({ ...MESSAGE, untrustedOrigin: "true" })]).fetch).findByClientMessageId("t1", "c3"),
+      client(scripted([ok([{ ...MESSAGE, untrustedOrigin: "true" }])]).fetch).listRecentMessages("t1", 10),
     );
     expect(origin.code).toBe("BAD_RESPONSE");
   });
@@ -275,7 +280,7 @@ describe("HttpThreadPersistence — every answer is read, never assumed (guuey#2
   it("an optional member an older server omits, or one of the wrong type, reads as absent", async () => {
     const { fetch } = scripted([
       ok({ ...THREAD, sealIntervals: null, closedAt: 5, lastMessagePreviewSeq: "2" }),
-      ok({ ...MESSAGE, text: null, turnOrigin: "voice", clientClass: 1, inputKind: "audio", tapLabels: "Yes", event: { type: "poll" } }),
+      ok([{ ...MESSAGE, text: null, turnOrigin: "voice", clientClass: 1, inputKind: "audio", tapLabels: "Yes", event: { type: "poll" } }]),
       ok({ threadId: "t1", userId: "byo_x", threadMemory: [], updatedAt: "2026-08-17T00:00:04.000Z", lastTurnId: 9 }),
     ]);
     const c = client(fetch);
@@ -289,7 +294,7 @@ describe("HttpThreadPersistence — every answer is read, never assumed (guuey#2
       event: _e,
       ...bare
     } = MESSAGE;
-    expect(await c.findByClientMessageId("t1", "c3")).toEqual(bare);
+    expect(await c.listRecentMessages("t1", 10)).toEqual([bare]);
     expect(await c.getSnapshot("t1")).toEqual({
       threadId: "t1",
       userId: "byo_x",
@@ -308,7 +313,8 @@ describe("HttpThreadPersistence — every answer is read, never assumed (guuey#2
       { ...newer, kind: "text", authorRole: "agent" },
       { ...legacy, kind: "text", authorRole: "agent" },
     ]);
-    expect(await c.findByClientMessageId("t1", "c4")).toEqual({ ...newer, kind: "text", authorRole: "agent" });
+    // The idempotency hit never reads kind or role, so a newer vocabulary cannot refuse it either.
+    expect(await c.findByClientMessageId("t1", "c4")).toEqual({ threadId: "t1", clientMessageId: "c4", seq: 4, at: MESSAGE.at });
   });
 
   it("N-1: a legacy message row without a userId reads as the token's user, read once from scope", async () => {
@@ -321,7 +327,8 @@ describe("HttpThreadPersistence — every answer is read, never assumed (guuey#2
     ]);
     const c = client(fetch);
     expect(await c.listRecentMessages("t1", 10)).toEqual([MESSAGE, { ...MESSAGE, seq: 4 }]);
-    expect(await c.findByClientMessageId("t1", "c3")).toEqual(MESSAGE);
+    // The idempotency hit carries no userId, so a legacy row reads without one.
+    expect(await c.findByClientMessageId("t1", "c3")).toEqual(HIT);
     expect(await c.listRecentMessages("t1", 10)).toEqual([MESSAGE]);
     expect(calls.map((call) => call.url.split("/").pop())).toEqual([
       "listRecentMessages",
@@ -373,5 +380,28 @@ describe("HttpThreadPersistence — every answer is read, never assumed (guuey#2
       const err = await refusal(client(scripted([res]).fetch).getThread("t1"));
       expect(err).toMatchObject({ status: 403, code: "TRANSPORT", message: "guuey thread API error (HTTP 403)" });
     }
+  });
+});
+
+describe("HttpThreadPersistence.findByClientMessageId: the idempotency hit (aws's TURN projection, N-1 both ways)", () => {
+  it("reads a server that answers the four projected members only, and one that answers the whole row (an older threadsApi)", async () => {
+    const { fetch } = scripted([ok(HIT), ok(MESSAGE)]);
+    const c = client(fetch);
+    expect(await c.findByClientMessageId("t1", "c3")).toEqual(HIT);
+    expect(await c.findByClientMessageId("t1", "c3")).toEqual(HIT);
+  });
+
+  it("an answer missing any of the four is BAD_RESPONSE, never read as not found (a dedupe would then write twice)", async () => {
+    for (const drop of ["threadId", "clientMessageId", "seq", "at"] as const) {
+      const partial: Record<string, string | number> = { ...HIT };
+      delete partial[drop];
+      const err = await refusal(client(scripted([ok(partial)]).fetch).findByClientMessageId("t1", "c3"));
+      expect({ drop, code: err.code }).toEqual({ drop, code: "BAD_RESPONSE" });
+    }
+  });
+
+  it("N-1: an OLDER client's row reader (readThreadMessageRow) still reads the projected answer as a row, so it never appends twice", () => {
+    const read = readThreadMessageRow(HIT);
+    expect(read).toMatchObject({ threadId: "t1", clientMessageId: "c3", seq: HIT.seq, at: HIT.at });
   });
 });

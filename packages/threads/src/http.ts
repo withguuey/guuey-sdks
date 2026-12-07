@@ -43,7 +43,7 @@ import { TurnOwnerGuardUnsupportedError } from "./turn-owner.js";
 import {
   isWireObject,
   readAllocatedSeq,
-  readThreadMessageRow,
+  readClientMessageIdHit,
   readThreadMessageRows,
   readThreadRow,
   readThreadScope,
@@ -51,6 +51,7 @@ import {
   type WireThreadMessageRow,
 } from "./http-read.js";
 import type {
+  ClientMessageIdHit,
   RowBudget,
   ThreadMessageRow,
   ThreadPersistencePort,
@@ -212,9 +213,8 @@ export class HttpThreadPersistence implements ThreadPersistencePort {
   async findByClientMessageId(
     threadId: string,
     clientMessageId: string,
-  ): Promise<ThreadMessageRow | undefined> {
-    const row = await this.pointRead("findByClientMessageId", { threadId, clientMessageId }, readThreadMessageRow);
-    return row === undefined ? undefined : this.owned(row);
+  ): Promise<ClientMessageIdHit | undefined> {
+    return this.pointRead("findByClientMessageId", { threadId, clientMessageId }, readClientMessageIdHit);
   }
 
   async getSnapshot(threadId: string): Promise<ThreadSnapshotRow | undefined> {

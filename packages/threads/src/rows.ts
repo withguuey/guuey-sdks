@@ -362,6 +362,15 @@ export type ClaimTurnOwnerOutcome =
 export type EvictTurnOwnerOutcome = "evicted" | "moved" | "gone";
 
 /**
+ * What an idempotency lookup answers (`ThreadPersistence.findByClientMessageId`):
+ * the row's identity and its seq, and nothing of its content. A dedupe reads
+ * only `seq`; `at` stays so a row read off the HTTP wire by an older client
+ * (which requires it) still reads as found. A binding may hold more, but the
+ * port promises only these.
+ */
+export type ClientMessageIdHit = Pick<ThreadMessageRow, "threadId" | "clientMessageId" | "seq" | "at">;
+
+/**
  * The only surface {@link ThreadStore} needs from a backing store. Keep
  * implementations honest with the contract suite in
  * `@guuey/threads/testing`.
@@ -463,11 +472,14 @@ export interface ThreadPersistencePort {
   putMessage(row: ThreadMessageRow, guard?: TurnOwner): Promise<void>;
   /** Up to `limit` most-recent messages for a thread, returned seq-ASCending. */
   listRecentMessages(threadId: string, limit: number): Promise<ThreadMessageRow[]>;
-  /** Existing message by (clientMessageId, threadId) for idempotency dedup. */
+  /**
+   * Existing message by (clientMessageId, threadId) for idempotency dedup: the
+   * row's identity and seq only ({@link ClientMessageIdHit}), never its content.
+   */
   findByClientMessageId(
     threadId: string,
     clientMessageId: string,
-  ): Promise<ThreadMessageRow | undefined>;
+  ): Promise<ClientMessageIdHit | undefined>;
   /** Point-read the thread's snapshot; undefined when none yet. */
   getSnapshot(threadId: string): Promise<ThreadSnapshotRow | undefined>;
   /** Upsert (full replace) the thread's snapshot row. */

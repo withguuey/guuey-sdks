@@ -35,6 +35,7 @@ export type {
   ClientClass,
   ThreadInputKind,
   ClaimTurnOwnerOutcome,
+  ClientMessageIdHit,
   EvictTurnOwnerOutcome,
   TurnOwner,
 } from "./rows.js";

@@ -41,6 +41,7 @@ import { splitStoredThreadMemory } from "./fold-rows.js";
 import {
   readThreadInputKind,
   type ClientClass,
+  type ClientMessageIdHit,
   type HandoffEvent,
   type ReportEvent,
   type ThreadMessageEvent,
@@ -248,6 +249,20 @@ export function readThreadMessageRow(value: unknown): WireThreadMessageRow | und
     ...(clientClass !== undefined ? { clientClass } : {}),
     ...(tapLabels !== undefined ? { tapLabels } : {}),
   };
+}
+
+/**
+ * An idempotency hit (`findByClientMessageId`): the four members a dedupe
+ * needs, from a server that answers exactly those or one that answers the
+ * whole row (an older threadsApi). Anything else on the row is not read.
+ */
+export function readClientMessageIdHit(value: unknown): ClientMessageIdHit | undefined {
+  if (!isWireObject(value)) return undefined;
+  const { threadId, seq, clientMessageId, at } = value;
+  if (typeof threadId !== "string" || !isSeqNumber(seq) || typeof clientMessageId !== "string" || typeof at !== "string") {
+    return undefined;
+  }
+  return { threadId, clientMessageId, seq, at };
 }
 
 /**
