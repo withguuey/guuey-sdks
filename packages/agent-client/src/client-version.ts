@@ -7,4 +7,4 @@
  * writes the line below (oss owns every version move); `client-version.test.ts` fails CI when it and `package.json`
  * disagree. Between cuts it names the LAST published cohort, never a main sha. Internal: not exported from the index.
  */
-export const AGENT_CLIENT_VERSION = "0.38.0";
+export const AGENT_CLIENT_VERSION = "0.39.0";
