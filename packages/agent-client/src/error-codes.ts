@@ -167,6 +167,12 @@ export const AGENT_ERROR_CODES = {
    */
   EXECUTION_UNPLACED: "EXECUTION_UNPLACED",
   /**
+   * This conversation can't continue right now: the platform is not serving it on this agent's own runtime. A 409
+   * before the stream, with an advisory `Retry-After` (60 s). Not resend-safe and not retried by this SDK; the
+   * reader's own retry, later, is the retry.
+   */
+  CONVERSATION_UNAVAILABLE: "CONVERSATION_UNAVAILABLE",
+  /**
    * A resume (an invoke carrying `resume: { answers }`) could not run: the
    * paused request it answers is gone, expired, superseded, already answered,
    * or the agent could not continue it. Nothing the paused run would have
