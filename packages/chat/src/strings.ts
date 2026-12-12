@@ -153,6 +153,13 @@ export interface ChatStrings {
    * Retry; the text already written stays above it. Names nothing internal.
    */
   errorInterrupted: string;
+  /**
+   * guuey#4396, code CONVERSATION_UNAVAILABLE: this conversation cannot take a
+   * message now and no time can be named (its saved place is being moved, or
+   * the move stopped). It reads right on its own. Retry tone, the in-place
+   * Retry; nothing re-sends it by itself.
+   */
+  errorConversationUnavailable: string;
 
   /** R3/R4. */
   toolGroup: (count: number) => string;
@@ -554,6 +561,7 @@ export const defaultChatStrings: ChatStrings = {
   errorWakeTimedOut: WAKE_TIMED_OUT_MESSAGE,
   errorSessionBusy: "The agent is still answering a message. Try again in a few seconds.",
   errorInterrupted: "This reply was cut off before it finished. Please try again.",
+  errorConversationUnavailable: "This conversation can't continue right now. Please try again later.",
   errorInvalid: "The app sent a request the agent couldn't read.",
   errorPartsUnsupported: "This agent can't read this attachment yet. Send your message without it.",
   errorPartsInvalid: "That attachment can't be sent. Try a smaller file, fewer at a time, or a JPEG, PNG, GIF or WebP image.",

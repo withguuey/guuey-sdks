@@ -1492,6 +1492,9 @@ const CODE_COPY: Record<string, (s: import("./strings.js").ChatStrings) => strin
   // The reply was cut off for a reason on the platform's side: its own plain
   // line; the transient family's Retry stays (no ERROR_FAMILIES entry).
   TURN_INTERRUPTED: (s) => s.errorInterrupted,
+  // guuey#4396: the conversation cannot take a message for now: its own plain
+  // line; the transient family's Retry stays, and nothing re-sends it by itself.
+  CONVERSATION_UNAVAILABLE: (s) => s.errorConversationUnavailable,
 };
 
 /**
@@ -1499,7 +1502,12 @@ const CODE_COPY: Record<string, (s: import("./strings.js").ChatStrings) => strin
  * so the face is the plain surface with the in-place Retry as its only cue.
  * Every other code is a fault.
  */
-const RETRY_TONE_CODES: ReadonlySet<string> = new Set(["WAKE_TIMED_OUT", "SESSION_BUSY", "TURN_INTERRUPTED"]);
+const RETRY_TONE_CODES: ReadonlySet<string> = new Set([
+  "WAKE_TIMED_OUT",
+  "SESSION_BUSY",
+  "TURN_INTERRUPTED",
+  "CONVERSATION_UNAVAILABLE",
+]);
 
 /**
  * The one tone rule, read by both faces of a failure: the error item's `tone`
