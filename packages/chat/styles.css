@@ -1682,31 +1682,15 @@ textarea.guuey-chat-a2ui-input {
   inset: -10px;
   border-radius: 50%;
 }
-.guuey-chat-attachment-notice {
+/* The two quiet lines above the input (the attachment notice, the mic's status) read alike. */
+.guuey-chat-attachment-notice,
+.guuey-chat-voice-status {
   font-size: 0.875em;
   color: var(--guuey-chat-ink-muted, var(--_guuey-chat-ink-muted));
 }
-.guuey-chat-composer-attach {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 10px;
-  border: 0;
-  border-radius: var(--guuey-chat-radius, var(--_guuey-chat-radius));
-  background: transparent;
-  color: var(--guuey-chat-ink, var(--_guuey-chat-ink));
-  cursor: pointer;
-}
-.guuey-chat-composer-attach:hover {
-  background: color-mix(in srgb, var(--guuey-chat-ink, var(--_guuey-chat-ink)) 6%, transparent);
-}
-/* guuey#2446 — the composer's mic: the attach button's shape, and while a
-   dictation session is live (aria-pressed) an accent tint behind a glyph that
-   takes the cue, never the raw accent: the glyph is a one-bit stroke, like the
-   caret and the focus ring. Its status line sits
-   where the attachment notice does, on a row of its own above the input
-   (flex-basis 100%, above). */
+/* The composer's two buttons (attach, and guuey#2446's mic) share one shape
+   and one hover: one rule each, so the two cannot drift apart. */
+.guuey-chat-composer-attach,
 .guuey-chat-composer-voice {
   flex-shrink: 0;
   display: inline-flex;
@@ -1719,9 +1703,16 @@ textarea.guuey-chat-a2ui-input {
   color: var(--guuey-chat-ink, var(--_guuey-chat-ink));
   cursor: pointer;
 }
+.guuey-chat-composer-attach:hover,
 .guuey-chat-composer-voice:hover {
   background: color-mix(in srgb, var(--guuey-chat-ink, var(--_guuey-chat-ink)) 6%, transparent);
 }
+/* guuey#2446 — the composer's mic: the attach button's shape (above), and while a
+   dictation session is live (aria-pressed) an accent tint behind a glyph that
+   takes the cue, never the raw accent: the glyph is a one-bit stroke, like the
+   caret and the focus ring. Its status line sits
+   where the attachment notice does, on a row of its own above the input
+   (flex-basis 100%, above). */
 .guuey-chat-composer-voice[aria-pressed="true"] {
   background: color-mix(in srgb, var(--guuey-chat-accent, var(--_guuey-chat-accent)) 14%, transparent);
   color: var(--guuey-chat-cue, var(--_guuey-chat-cue));
@@ -1734,8 +1725,4 @@ textarea.guuey-chat-a2ui-input {
   cursor: not-allowed;
   color: var(--guuey-chat-ink-muted, var(--_guuey-chat-ink-muted));
   background: transparent;
-}
-.guuey-chat-voice-status {
-  font-size: 0.875em;
-  color: var(--guuey-chat-ink-muted, var(--_guuey-chat-ink-muted));
 }
