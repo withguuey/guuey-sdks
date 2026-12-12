@@ -567,3 +567,31 @@ describe("withSaturationRetry — SESSION_UNAVAILABLE marked resendSafe: backed-
     expect(f.calls()).toBe(1);
   });
 });
+
+describe("withSaturationRetry — a conversation that cannot take a message for now is never re-sent (guuey#4396)", () => {
+  // The Router answers 409 with a Retry-After of 60 s: advisory for the reader,
+  // never a timer here. Whatever the hint (the Router's 60 s, a short one a
+  // retry arm would take, or none), and even with a resend-safe marker, the
+  // code is never re-sent: one send, the refusal surfaces, no wait.
+  it.each([60, 1, undefined])("CONVERSATION_UNAVAILABLE with Retry-After %s", async (retryAfterSeconds) => {
+    let calls = 0;
+    const refusing = async function* (_req: InvokeRequest): AsyncGenerator<string> {
+      calls += 1;
+      if (calls > 0) throw new AgentResponseError("refused", 409, "CONVERSATION_UNAVAILABLE", retryAfterSeconds, undefined, true);
+      yield "unreachable"; // satisfies require-yield; the throw above always wins
+    };
+    const slept: number[] = [];
+    const waits: unknown[] = [];
+    const wrapped = withSaturationRetry(refusing, {
+      sleep: async (ms: number) => {
+        slept.push(ms);
+      },
+      attempts: 3,
+      onSaturationWait: (i) => waits.push(i),
+    });
+    await expect(drain(wrapped(REQ))).rejects.toMatchObject({ code: "CONVERSATION_UNAVAILABLE", status: 409 });
+    expect(calls).toBe(1);
+    expect(slept).toEqual([]);
+    expect(waits).toHaveLength(0);
+  });
+});
