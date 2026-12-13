@@ -18,7 +18,6 @@ import {
   SURFACE_FORMATTING_SECTION,
   RESPONSE_NORMS_SECTION,
   TURN_AUTHORITY_SECTION,
-  GENERATIVE_UI_SECTION,
   A2UI_SECTION,
   A2UI_GUUEY_CATALOG_ID,
   MEMORY_SAVE_INSTRUCTION,
@@ -387,9 +386,9 @@ describe("no-code turn (createRunner without GUUEY_AGENT_ENTRY)", () => {
     expect(texts[0]).toBe(EMPTY_CONTEXT);
   });
 
-  it("guuey#2386: a client that draws guuey A2UI gets the section DIRECTLY AFTER generative UI, byte-identical to Claude's", async () => {
+  it("guuey#2386: a client that draws guuey A2UI gets the section DIRECTLY AFTER the surface section, byte-identical to Claude's", async () => {
     const resolved = await resolveInstruction({ gguiAttached: true, clientCatalogs: [A2UI_GUUEY_CATALOG_ID] });
-    expect(resolved.endsWith(SURFACE_FORMATTING_SECTION + GENERATIVE_UI_SECTION + A2UI_SECTION + TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION)).toBe(true);
+    expect(resolved.endsWith(SURFACE_FORMATTING_SECTION + A2UI_SECTION + TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION)).toBe(true);
     const plain = await resolveInstruction({ gguiAttached: true, clientCatalogs: ["guuey.json-render.v1"] });
     expect(plain).not.toContain(A2UI_SECTION);
   });
@@ -409,14 +408,15 @@ describe("no-code turn (createRunner without GUUEY_AGENT_ENTRY)", () => {
     });
     expect(none.instruction).toBe(systemPromptOf());
     expect(none.texts[0]).toBe(contextBlock(renderUserMemoryRecall("Ada.").slice(2)));
-    // Control: an allowlist that keeps a tool keeps both sections.
+    // Control: an allowlist that keeps a tool keeps the SAVE instruction and the A2UI section.
     const control = await resolveTurn(turn, {
       model: "gemini-3.5-pro",
       systemPrompt: "be terse",
       tools: { allowlist: ["ggui.*"] },
     });
     expect(control.instruction).toContain("`save_memory` tool");
-    expect(control.instruction).toContain(GENERATIVE_UI_SECTION + A2UI_SECTION);
+    expect(control.instruction).toContain(A2UI_SECTION);
+    expect(control.instruction).not.toContain("ggui_render");
     expect(control.texts[0]).toContain(renderUserMemoryRecall("Ada.").slice(2));
   });
 

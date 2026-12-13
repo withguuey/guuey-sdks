@@ -57,8 +57,6 @@ def _run_section(call: dict) -> str | bool:
             return preamble.render_first_impression_shown_section(call.get("shown"))
         case "renderSurfaceSection":
             return preamble.render_surface_section(call.get("surfaceHints"))
-        case "renderGenerativeUiSection":
-            return preamble.render_generative_ui_section(call.get("gguiAttached"), call.get("surfaceHints"))
         case "drawsGuueyA2ui":
             return preamble.draws_guuey_a2ui(call.get("catalogs"), call.get("surfaceHints"))
         case unknown:

@@ -15,7 +15,7 @@ import {
 import {
   RESPONSE_NORMS_SECTION,
   TURN_AUTHORITY_SECTION,
-  SURFACE_FORMATTING_SECTION, GENERATIVE_UI_SECTION, A2UI_SECTION, A2UI_GUUEY_CATALOG_ID, renderResourcesSection,
+  SURFACE_FORMATTING_SECTION, A2UI_SECTION, A2UI_GUUEY_CATALOG_ID, renderResourcesSection,
   renderMcpAvailabilitySection,
   renderUserMemoryRecall,
   MCP_AVAILABILITY_HEADING,
@@ -675,33 +675,17 @@ describe("buildOptions — generative-UI section (guuey#630)", () => {
    * table. These pin the fix at the one place every briefed agent flows
    * through, whoever authored the brief.
    */
-  it("a briefed agent on an armed rail gets the guidance", () => {
+  it("#3413: an armed ggui rail adds no drawing section (the ggui tools answer 410); the brief and the platform sections only", () => {
     const opts = buildOptions({ systemPrompt: "You book salons." }, ctx({ gguiAttached: true }));
     expect(opts.systemPrompt).toBe(
-      "You book salons." +
-        SURFACE_FORMATTING_SECTION +
-        GENERATIVE_UI_SECTION +
-        TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION,
+      "You book salons." + SURFACE_FORMATTING_SECTION + TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION,
     );
+    expect(opts.systemPrompt).not.toContain("ggui_render");
   });
 
-  it("ORDER is load-bearing: the guidance sits AFTER the section it qualifies", () => {
-    // SURFACE_FORMATTING_SECTION ends with "Tables render natively — use one
-    // when comparing things" — true for a text answer, and exactly the nudge
-    // that loses a shaped answer to a table. A qualifier upstream of what it
-    // qualifies loses on recency, so this ordering IS the fix.
-    const sp = buildOptions({ systemPrompt: "S" }, ctx({ gguiAttached: true }))
-      .systemPrompt as string;
-    expect(sp.indexOf(GENERATIVE_UI_SECTION)).toBeGreaterThan(
-      sp.indexOf(SURFACE_FORMATTING_SECTION),
-    );
-    // The norms stay LAST (guuey#556) — #630 must not displace them.
-    expect(sp.endsWith(RESPONSE_NORMS_SECTION)).toBe(true);
-  });
-
-  it("no armed rail, no guidance — never name a tool the turn cannot dial", () => {
+  it("no armed rail, the same prompt — never name a ggui tool", () => {
     const bare = buildOptions({ systemPrompt: "S" }, ctx()).systemPrompt as string;
-    expect(bare).not.toContain(GENERATIVE_UI_SECTION);
+    expect(bare).not.toContain("ggui_render");
     expect(bare).toBe("S" + SURFACE_FORMATTING_SECTION + TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION);
   });
 
@@ -713,13 +697,10 @@ describe("buildOptions — generative-UI section (guuey#630)", () => {
     expect(sp).toBe("S" + TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION);
   });
 
-  it("a prompt-less agent on an armed rail gets it too (the platform default is not a brief)", () => {
+  it("a prompt-less agent on an armed rail gets the platform default and the platform sections, no drawing section", () => {
     const opts = buildOptions({}, ctx({ gguiAttached: true }));
     expect(opts.systemPrompt).toBe(
-      GUUEY_DEFAULT_SYSTEM_PROMPT +
-        SURFACE_FORMATTING_SECTION +
-        GENERATIVE_UI_SECTION +
-        TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION,
+      GUUEY_DEFAULT_SYSTEM_PROMPT + SURFACE_FORMATTING_SECTION + TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION,
     );
   });
 });
@@ -727,10 +708,10 @@ describe("buildOptions — generative-UI section (guuey#630)", () => {
 describe("buildOptions — A2UI section (guuey#2386)", () => {
   const catalogs = [A2UI_GUUEY_CATALOG_ID, "guuey.json-render.v1"];
 
-  it("a client that draws guuey A2UI gets the section DIRECTLY AFTER generative UI, norms still LAST", () => {
+  it("a client that draws guuey A2UI gets the section DIRECTLY AFTER the surface section, norms still LAST", () => {
     const sp = buildOptions({ systemPrompt: "S" }, ctx({ gguiAttached: true, clientCatalogs: catalogs }))
       .systemPrompt as string;
-    expect(sp).toBe("S" + SURFACE_FORMATTING_SECTION + GENERATIVE_UI_SECTION + A2UI_SECTION + TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION);
+    expect(sp).toBe("S" + SURFACE_FORMATTING_SECTION + A2UI_SECTION + TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION);
   });
 
   it("without the ggui rail it still renders, after the surface section", () => {
@@ -1266,12 +1247,12 @@ describe('"no tools" — tools.allowlist: ["@none"] (guuey#2262)', () => {
     const SAVE_TEXT = "`save_memory` tool";
     const RECALL_HEADING = "## What you remember about this user";
 
-    it("leaves out the memory SAVE instruction and the generative-UI section, keeps the recall (turn context) and every other section", () => {
+    it("leaves out the memory SAVE instruction and names no ggui tool, keeps the recall (turn context) and every other section", () => {
       const snapshot = { systemPrompt: "S", tools: { allowlist: ["@none"] } };
       const c = ctx({ identity: authed, fs, memoryAttached: true, userMemory: "Ada.", gguiAttached: true });
       const sp = buildOptions(snapshot, c).systemPrompt as string;
       expect(sp).not.toContain(SAVE_TEXT);
-      expect(sp).not.toContain(GENERATIVE_UI_SECTION);
+      expect(sp).not.toContain("ggui_render");
       expect(sp).toBe("S" + SURFACE_FORMATTING_SECTION + TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION);
       expect(turnText(snapshot, c)).toContain(RECALL_HEADING);
       expect(turnText(snapshot, c)).toContain("Ada.");
@@ -1308,14 +1289,13 @@ describe('"no tools" — tools.allowlist: ["@none"] (guuey#2262)', () => {
       expect(turnText(real, turn)).toContain("## First impression (this turn)");
     });
 
-    it("only a no-tools declaration skips them: a real allowlist and a mixed list keep both sections", () => {
+    it("only a no-tools declaration skips it: a real allowlist and a mixed list keep the SAVE instruction", () => {
       for (const allowlist of [["ggui.*"], ["@none", "ggui.*"]]) {
         const sp = buildOptions(
           { systemPrompt: "S", tools: { allowlist } },
           ctx({ identity: authed, fs, memoryAttached: true, gguiAttached: true }),
         ).systemPrompt as string;
         expect(sp).toContain(SAVE_TEXT);
-        expect(sp).toContain(GENERATIVE_UI_SECTION);
       }
     });
   });

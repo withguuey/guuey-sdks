@@ -16,7 +16,7 @@ const DIR = fileURLToPath(new URL(".", import.meta.url));
 
 /** The section renderers only the assembler may call, plus the retired preamble. */
 const SECTION_RENDERER =
-  /\b(?:renderMemorySection\w*|renderProfileSection|renderUserMemoryRecall|renderProfileRecall|renderFirstImpression\w*|renderMcpAvailabilitySection|renderResourcesSection|renderSurfaceSection|renderGenerativeUiSection|renderA2uiSection|withContextPreamble)\b/g;
+  /\b(?:renderMemorySection\w*|renderProfileSection|renderUserMemoryRecall|renderProfileRecall|renderFirstImpression\w*|renderMcpAvailabilitySection|renderResourcesSection|renderSurfaceSection|renderA2uiSection|withContextPreamble)\b/g;
 
 /** Every runner source file in this directory (tests excluded: they compute expected bytes with the renderers). */
 const RUNNER_SOURCES = readdirSync(DIR).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"));

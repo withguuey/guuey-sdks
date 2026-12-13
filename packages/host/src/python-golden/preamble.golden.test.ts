@@ -28,7 +28,6 @@ import {
   FIRST_IMPRESSION_GREETING_CHIP_KEY,
   FIRST_IMPRESSION_HEADING,
   FIRST_IMPRESSION_SHOWN_HEADING,
-  GENERATIVE_UI_SECTION,
   MCP_AVAILABILITY_HEADING,
   MEMORY_SAVE_INSTRUCTION,
   PROFILE_SAVE_INSTRUCTION,
@@ -45,7 +44,6 @@ import {
   promptClassOf,
   renderFirstImpressionSection,
   renderFirstImpressionShownSection,
-  renderGenerativeUiSection,
   renderMcpAvailabilitySection,
   renderProfileRecall,
   renderResourcesSection,
@@ -180,7 +178,6 @@ describe("the Python preamble's golden corpus (guuey#3494)", () => {
       FIRST_IMPRESSION_SHOWN_HEADING,
       MCP_AVAILABILITY_HEADING,
       SURFACE_FORMATTING_SECTION,
-      GENERATIVE_UI_SECTION,
       A2UI_GUUEY_CATALOG_ID,
       A2UI_SECTION,
       RESPONSE_NORMS_SECTION,
@@ -256,7 +253,6 @@ describe("the Python preamble's golden corpus (guuey#3494)", () => {
       | { fn: "renderFirstImpressionSection"; fi?: FirstImpressionPush }
       | { fn: "renderFirstImpressionShownSection"; shown?: FirstImpressionShown }
       | { fn: "renderSurfaceSection"; surfaceHints?: boolean }
-      | { fn: "renderGenerativeUiSection"; gguiAttached?: boolean; surfaceHints?: boolean }
       | { fn: "drawsGuueyA2ui"; catalogs?: string[]; surfaceHints?: boolean };
     const call = (c: SectionCall): string | boolean => {
       switch (c.fn) {
@@ -274,8 +270,6 @@ describe("the Python preamble's golden corpus (guuey#3494)", () => {
           return renderFirstImpressionShownSection(c.shown);
         case "renderSurfaceSection":
           return renderSurfaceSection(c.surfaceHints);
-        case "renderGenerativeUiSection":
-          return renderGenerativeUiSection(c.gguiAttached, c.surfaceHints);
         case "drawsGuueyA2ui":
           return drawsGuueyA2ui(c.catalogs, c.surfaceHints);
       }
@@ -331,11 +325,6 @@ describe("the Python preamble's golden corpus (guuey#3494)", () => {
       { name: "surface, absent", input: { fn: "renderSurfaceSection" } },
       { name: "surface, true", input: { fn: "renderSurfaceSection", surfaceHints: true } },
       { name: "surface, false", input: { fn: "renderSurfaceSection", surfaceHints: false } },
-      { name: "generative UI, armed", input: { fn: "renderGenerativeUiSection", gguiAttached: true } },
-      { name: "generative UI, armed and hints true", input: { fn: "renderGenerativeUiSection", gguiAttached: true, surfaceHints: true } },
-      { name: "generative UI, armed and opted out", input: { fn: "renderGenerativeUiSection", gguiAttached: true, surfaceHints: false } },
-      { name: "generative UI, absent", input: { fn: "renderGenerativeUiSection" } },
-      { name: "generative UI, false", input: { fn: "renderGenerativeUiSection", gguiAttached: false } },
       { name: "a2ui, two catalogs", input: { fn: "drawsGuueyA2ui", catalogs: ["guuey.a2ui.v1", "guuey.json-render.v1"] } },
       { name: "a2ui, catalog and hints true", input: { fn: "drawsGuueyA2ui", catalogs: ["guuey.a2ui.v1"], surfaceHints: true } },
       { name: "a2ui, absent catalogs", input: { fn: "drawsGuueyA2ui" } },
@@ -362,7 +351,7 @@ describe("the Python preamble's golden corpus (guuey#3494)", () => {
         }
       }
     }
-    // Every surface / generative UI / A2UI combination.
+    // Every surface / ggui-rail / A2UI combination (#3413: the rail no longer adds a section).
     for (const noTools of [false, true]) {
       for (const gguiAttached of [false, true]) {
         for (const a2ui of [false, true]) {

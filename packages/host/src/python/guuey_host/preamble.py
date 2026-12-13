@@ -545,27 +545,6 @@ def render_surface_section(surface_hints: bool | None) -> str:
     return "" if surface_hints is False else SURFACE_FORMATTING_SECTION
 
 
-GENERATIVE_UI_SECTION: Final = (
-    "\n\n## Drawing the answer\n\n"
-    "You have the ggui generative-UI tools: `ggui_render` draws a real "
-    "interactive card on this surface. When an answer has a SHAPE — a menu, a "
-    "price list, a schedule, a set of options, a comparison, a form to fill in, "
-    "an order or booking to confirm — draw it with `ggui_render` rather than "
-    "writing a markdown table, and keep a line or two of plain text beside it. "
-    "Prose stays prose: one-line answers, a yes or no, a clarifying question, an "
-    "explanation. Follow the ggui tools' own descriptions for how to render and "
-    "update, and put only data you actually have on a card — never invent rows "
-    "to fill one out."
-)
-
-
-def render_generative_ui_section(ggui_attached: bool | None, surface_hints: bool | None) -> str:
-    """Renders only when the ggui rail is armed (`=== true`) and the surface has not opted out (guuey#630)."""
-    if ggui_attached is not True or surface_hints is False:
-        return ""
-    return GENERATIVE_UI_SECTION
-
-
 A2UI_GUUEY_CATALOG_ID: Final = "guuey.a2ui.v1"
 """MIRROR of @guuey/agent-client's A2UI_GUUEY_CATALOG_ID; pinned by the golden constants file."""
 
@@ -656,7 +635,6 @@ def build_system_prompt(agent_prompt: str, cls: PromptClass) -> str:
         )
         + (render_resources_section(cls["resourceCount"], cls["appDir"]) if cls["resources"] else "")
         + render_surface_section(surface_hints)
-        + ("" if no_tools else render_generative_ui_section(cls["gguiAttached"], surface_hints))
         + ("" if no_tools or not cls["a2ui"] else A2UI_SECTION)
         + TURN_AUTHORITY_SECTION
         + RESPONSE_NORMS_SECTION

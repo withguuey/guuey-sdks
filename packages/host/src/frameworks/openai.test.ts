@@ -16,7 +16,7 @@ import type { HostInvoke } from "./claude.js";
 import {
   RESPONSE_NORMS_SECTION, TURN_AUTHORITY_SECTION, MEMORY_SAVE_INSTRUCTION, PROFILE_SAVE_INSTRUCTION,
   SURFACE_FORMATTING_SECTION, renderResourcesSection, renderProfileRecall,
-  FIRST_IMPRESSION_SHOWN_HEADING, GENERATIVE_UI_SECTION, A2UI_SECTION, A2UI_GUUEY_CATALOG_ID, renderUserMemoryRecall,
+  FIRST_IMPRESSION_SHOWN_HEADING, A2UI_SECTION, A2UI_GUUEY_CATALOG_ID, renderUserMemoryRecall,
   TURN_CONTEXT_LEAD } from "../preamble.js";
 import { defaultModelFor, type GuueyAgent } from "@guuey/config";
 
@@ -318,9 +318,9 @@ describe("runInvokeOpenai — memory section (memory-mcp T5, gated on authentica
     );
   });
 
-  it("guuey#2386: a client that draws guuey A2UI gets the section DIRECTLY AFTER generative UI, byte-identical to Claude's", async () => {
+  it("guuey#2386: a client that draws guuey A2UI gets the section DIRECTLY AFTER the surface section, byte-identical to Claude's", async () => {
     const instructions = await captureInstructions({ gguiAttached: true, clientCatalogs: [A2UI_GUUEY_CATALOG_ID] });
-    expect(instructions?.endsWith(SURFACE_FORMATTING_SECTION + GENERATIVE_UI_SECTION + A2UI_SECTION + TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION)).toBe(true);
+    expect(instructions?.endsWith(SURFACE_FORMATTING_SECTION + A2UI_SECTION + TURN_AUTHORITY_SECTION + RESPONSE_NORMS_SECTION)).toBe(true);
   });
 
   it("guuey#2386: no section without the guuey A2UI catalog", async () => {
@@ -329,13 +329,13 @@ describe("runInvokeOpenai — memory section (memory-mcp T5, gated on authentica
     }
   });
 
-  it('guuey#2262: tools.allowlist ["@none"] leaves out the SAVE instruction and the generative-UI section, keeps the recall', async () => {
+  it('guuey#2262: tools.allowlist ["@none"] leaves out the SAVE instruction, names no ggui tool, keeps the recall', async () => {
     const { instructions, input } = await captureTurn(
       { identity: authed, memoryAttached: true, userMemory: "Ada.", gguiAttached: true, clientCatalogs: [A2UI_GUUEY_CATALOG_ID] },
       { framework: "openai-agents-sdk", model: "gpt-4o-mini", systemPrompt: "SYS", mcpServers: {}, tools: { allowlist: ["@none"] } },
     );
     expect(instructions).not.toContain("`save_memory` tool");
-    expect(instructions).not.toContain(GENERATIVE_UI_SECTION);
+    expect(instructions).not.toContain("ggui_render");
     expect(instructions).not.toContain(A2UI_SECTION);
     expect(instructions).toBe(instructionsOf());
     expect(input).toContain(renderUserMemoryRecall("Ada.").slice(2));
