@@ -51,8 +51,8 @@ bind:
 
 ## Tools: MCP servers
 
-Generative UI is opt-in: the scaffold's `"ggui": false` keeps the platform's generative-UI server (`ggui`) off.
-Delete that line to turn it on. Servers you declare under `agent.mcpServers` sit beside it. A server reached by URL is an `external` entry:
+The scaffold's `"ggui": false` keeps the platform's default server off; leave that line in place. The servers you declare
+under `agent.mcpServers` are your agent's tools. A server reached by URL is an `external` entry:
 
 ```jsonc
 // guuey.json → agent
