@@ -645,47 +645,6 @@
     "expected": ""
   },
   {
-    "name": "generative UI, armed",
-    "input": {
-      "fn": "renderGenerativeUiSection",
-      "gguiAttached": true
-    },
-    "expected": "\n\n## Drawing the answer\n\nYou have the ggui generative-UI tools: `ggui_render` draws a real interactive card on this surface. When an answer has a SHAPE — a menu, a price list, a schedule, a set of options, a comparison, a form to fill in, an order or booking to confirm — draw it with `ggui_render` rather than writing a markdown table, and keep a line or two of plain text beside it. Prose stays prose: one-line answers, a yes or no, a clarifying question, an explanation. Follow the ggui tools' own descriptions for how to render and update, and put only data you actually have on a card — never invent rows to fill one out."
-  },
-  {
-    "name": "generative UI, armed and hints true",
-    "input": {
-      "fn": "renderGenerativeUiSection",
-      "gguiAttached": true,
-      "surfaceHints": true
-    },
-    "expected": "\n\n## Drawing the answer\n\nYou have the ggui generative-UI tools: `ggui_render` draws a real interactive card on this surface. When an answer has a SHAPE — a menu, a price list, a schedule, a set of options, a comparison, a form to fill in, an order or booking to confirm — draw it with `ggui_render` rather than writing a markdown table, and keep a line or two of plain text beside it. Prose stays prose: one-line answers, a yes or no, a clarifying question, an explanation. Follow the ggui tools' own descriptions for how to render and update, and put only data you actually have on a card — never invent rows to fill one out."
-  },
-  {
-    "name": "generative UI, armed and opted out",
-    "input": {
-      "fn": "renderGenerativeUiSection",
-      "gguiAttached": true,
-      "surfaceHints": false
-    },
-    "expected": ""
-  },
-  {
-    "name": "generative UI, absent",
-    "input": {
-      "fn": "renderGenerativeUiSection"
-    },
-    "expected": ""
-  },
-  {
-    "name": "generative UI, false",
-    "input": {
-      "fn": "renderGenerativeUiSection",
-      "gguiAttached": false
-    },
-    "expected": ""
-  },
-  {
     "name": "a2ui, two catalogs",
     "input": {
       "fn": "drawsGuueyA2ui",

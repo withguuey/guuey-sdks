@@ -236,9 +236,12 @@ describe("the compared fields (cto A10, A8)", () => {
     const a = buildOptions({}, richContext({ identity: { userId: "user-a", authMode: "authenticated" } }));
     const b = buildOptions({}, richContext({ identity: { userId: "user-b", authMode: "authenticated" } }));
     expect(spareKeyOf(a)).toBe(spareKeyOf(b));
-    // A class input does change the key: without the generative-UI rail the prompt has no such section.
+    // guuey#3413: the ggui rail no longer adds a prompt section, so it no longer splits the key.
     const noRail = buildOptions({}, richContext({ identity: { userId: "user-a", authMode: "authenticated" }, gguiAttached: false }));
-    expect(spareKeyOf(noRail)).not.toBe(spareKeyOf(a));
+    expect(spareKeyOf(noRail)).toBe(spareKeyOf(a));
+    // A class input still changes the key: a different brief.
+    const otherBrief = buildOptions({ systemPrompt: "A different brief." }, richContext({ identity: { userId: "user-a", authMode: "authenticated" } }));
+    expect(spareKeyOf(otherBrief)).not.toBe(spareKeyOf(a));
   });
 });
 
