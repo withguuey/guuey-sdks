@@ -48,7 +48,7 @@ import type { QueryHandle } from "./claude.js";
  *  - One spare serves one prompt class. No per-user value is fixed at the park
  *    (the user id never reaches the options; HOME is the constant home mount),
  *    but the class is: the auth mode, the memory tool, the profile access, the
- *    generative-UI rail, the A2UI catalog, real file layers (the built-in
+ *    A2UI catalog, real file layers (the built-in
  *    tools) and a bound first impression (thinking off). An app needs one
  *    spare, so one plain snapshot, per class its first turns arrive in.
  */

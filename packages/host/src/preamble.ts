@@ -656,7 +656,7 @@ export function promptClassOf(turn: PromptClassSource, agent: PromptAgentFacts):
  * order: the agent's prompt; the memory SAVE instruction (signed in, memory
  * attached, tools declared); the profile SAVE instruction (signed in, a
  * `read-write` grant, tools declared); the app resources; the rendering
- * surface; generative UI and A2UI (tools declared); the authority sentence;
+ * surface; A2UI (tools declared); the authority sentence;
  * the response norms, LAST.
  */
 export function buildSystemPrompt(agentPrompt: string, cls: SystemPromptClass): string {

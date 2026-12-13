@@ -528,7 +528,7 @@ def render_mcp_availability_section(availability: Sequence[McpAvailability] | No
     )
 
 
-# -- Surface, generative UI, A2UI, response norms -----------------------------------------------------------------------
+# -- Surface, A2UI, response norms -----------------------------------------------------------------------
 
 SURFACE_FORMATTING_SECTION: Final = (
     "\n\n## Your rendering surface\n\n"
@@ -621,7 +621,7 @@ def prompt_class_of(turn: PromptClassSource, agent: PromptAgentFacts) -> PromptC
 def build_system_prompt(agent_prompt: str, cls: PromptClass) -> str:
     """The system prompt, a function of the agent's prompt and the class ONLY: the prompt; memory SAVE (signed in,
     memory attached, tools declared); profile SAVE (signed in, read-write, tools declared); resources; surface;
-    generative UI and A2UI (tools declared); the authority sentence; the response norms, LAST."""
+    A2UI (tools declared); the authority sentence; the response norms, LAST."""
     signed_in = cls["authMode"] == "authenticated"
     no_tools = cls["noTools"]
     surface_hints = cls.get("surfaceHints")

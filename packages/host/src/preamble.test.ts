@@ -615,7 +615,7 @@ describe("A1: the system prompt is a function of the class only", () => {
     );
   });
 
-  it("order: prompt, memory SAVE, profile SAVE, resources, surface, generative UI, A2UI, authority, norms LAST", () => {
+  it("order: prompt, memory SAVE, profile SAVE, resources, surface, A2UI, authority, norms LAST", () => {
     const sp = buildSystemPrompt(
       "S",
       classOf({

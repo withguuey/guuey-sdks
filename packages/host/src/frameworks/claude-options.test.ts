@@ -666,7 +666,7 @@ describe("buildOptions — a platform-set run snapshot can turn thinking OFF (gu
   });
 });
 
-describe("buildOptions — generative-UI section (guuey#630)", () => {
+describe("buildOptions — the ggui rail adds no prompt section (guuey#630, #3413)", () => {
   /**
    * The #630 gap: a BRIEFED agent's own systemPrompt REPLACES the platform
    * default, so the only "show, don't tell" text guuey owned (the code-path

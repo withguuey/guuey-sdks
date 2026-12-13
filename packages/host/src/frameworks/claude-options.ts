@@ -236,9 +236,9 @@ export interface BuildOptionsContext {
    */
   resourceCount?: number;
   /**
-   * Whether the ggui generative-UI rail is ARMED this turn (guuey#630) — the
-   * Router sets it only when the ggui credential was actually written, so the
-   * generative-UI section never names a tool this turn cannot call. See
+   * Whether the ggui rail is ARMED this turn (guuey#630) — the Router sets it
+   * only when the ggui credential was actually written. Since guuey#3413 it
+   * gates the first-impression push only (no system-prompt section). See
    * `Invoke.gguiAttached` in `@guuey/worker`.
    */
   gguiAttached?: boolean;

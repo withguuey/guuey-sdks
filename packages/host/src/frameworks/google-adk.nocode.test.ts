@@ -393,7 +393,7 @@ describe("no-code turn (createRunner without GUUEY_AGENT_ENTRY)", () => {
     expect(plain).not.toContain(A2UI_SECTION);
   });
 
-  it('guuey#2262: tools.allowlist ["@none"] leaves out the SAVE instruction and the generative-UI section, keeps the recall', async () => {
+  it('guuey#2262: tools.allowlist ["@none"] leaves out the SAVE instruction, names no ggui tool, keeps the recall', async () => {
     const turn: Partial<HostTurn> = {
       identity: { userId: "u-mem", authMode: "authenticated" },
       memoryAttached: true,

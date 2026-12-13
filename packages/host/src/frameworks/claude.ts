@@ -131,9 +131,9 @@ export interface HostInvoke {
    */
   resourceCount?: number;
   /**
-   * Whether the ggui generative-UI rail is ARMED this turn (guuey#630) — set
-   * only when the ggui credential was actually written. Gates the
-   * generative-UI system-prompt section. See `Invoke.gguiAttached` in
+   * Whether the ggui rail is ARMED this turn (guuey#630) — set only when the
+   * ggui credential was actually written. Gates the first-impression push
+   * (guuey#3413 removed its system-prompt section). See `Invoke.gguiAttached` in
    * `@guuey/worker`.
    */
   gguiAttached?: boolean;

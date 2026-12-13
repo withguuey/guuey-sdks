@@ -260,7 +260,7 @@ describe("parseControl", () => {
     });
   });
 
-  it("round-trips gguiAttached (boolean) onto the typed Invoke — the generative-UI gate (guuey#630)", () => {
+  it("round-trips gguiAttached (boolean) onto the typed Invoke — the ggui-rail gate (guuey#630; first impression only since #3413)", () => {
     const withRail = JSON.stringify({
       type: "invoke",
       input: "go",
