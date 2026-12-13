@@ -89,9 +89,9 @@ RUNNERS: dict[str, Callable] = {
 # (or a truncated file) fails here. Raise a floor when cases are added; never lower one without removing the cases on
 # purpose.
 MIN_CASES: dict[str, int] = {
-    "constants": 17,
+    "constants": 16,  # guuey#3413 removed GENERATIVE_UI_SECTION (1)
     "escape": 74,
-    "sections": 55,
+    "sections": 50,  # guuey#3413 removed the five renderGenerativeUiSection cases
     "system-prompt": 62,
     "prompt-class": 24,
     "turn-context": 67,
