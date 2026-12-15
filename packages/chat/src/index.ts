@@ -78,6 +78,7 @@ export {
   type TapLedgerOptions,
 } from "./tap-ledger.js";
 export { isGguiConsumeTool, isWaitingOnUser } from "./listen.js";
+export { presenceStateOf, type PresenceState, type PresenceStateInput, type PresenceStateResult } from "./presence-state.js";
 export {
   buildHitlAnswer,
   grantModeDisplay,
