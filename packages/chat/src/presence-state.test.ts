@@ -65,6 +65,10 @@ describe("presenceStateOf: waking", () => {
     expect(stateOf({ waking: true, latestTurnAsks: [{ state: "pending" }] })).toEqual({ state: "thinking", waking: true });
   });
 
+  it("waking while connecting stays flagged as waking", () => {
+    expect(stateOf({ waking: true, status: "connecting" })).toEqual({ state: "thinking", waking: true });
+  });
+
   it("once the stream is answering, waking is over", () => {
     expect(stateOf({ waking: true, status: "responding" })).toEqual({ state: "done", waking: false });
   });
