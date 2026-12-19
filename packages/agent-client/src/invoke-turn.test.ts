@@ -243,3 +243,54 @@ describe("invokeTurn", () => {
     expect(ev.agEvents.map((e) => e.type)).toEqual(["text.delta"]);
   });
 });
+
+describe("invokeTurn: the per-thread queue (router's wire v3)", () => {
+  it("a waiting request that is answered on another request: queued, heartbeats, then done with merged", async () => {
+    const events = await collect(
+      transportOf(
+        sse("queued", { position: 2 }),
+        ": ping\n\n",
+        ": ping\n\n",
+        sse("done", { merged: { into: "cmid-9", seq: 14 } }),
+      ),
+    );
+    expect(events).toEqual([
+      { kind: "queued", position: 2 },
+      { kind: "done", stopReason: null, merged: { into: "cmid-9", seq: 14 } },
+    ]);
+  });
+
+  it("a waiting request that carries the batch's answer: queued, then its own session and the answer", async () => {
+    const events = await collect(
+      transportOf(sse("queued", { position: 1 }), ": ping\n\n", sse("session", { threadId: "t-1" }), sse("done", {})),
+    );
+    expect(events.map((ev) => ev.kind)).toEqual(["queued", "session", "done"]);
+    const done = events[2];
+    if (done?.kind !== "done") throw new Error("expected done");
+    expect("merged" in done).toBe(false);
+  });
+
+  it("a queued frame without a whole position from 1 still yields, with no position", async () => {
+    const events = await collect(
+      transportOf(sse("queued", {}), sse("queued", { position: 0 }), sse("queued", { position: 1.5 }), sse("queued", null)),
+    );
+    expect(events).toEqual([{ kind: "queued" }, { kind: "queued" }, { kind: "queued" }, { kind: "queued" }]);
+  });
+
+  it("a malformed merged is ignored, never half-read: the done stays a plain done", async () => {
+    const events = await collect(
+      transportOf(
+        sse("done", { merged: { into: "", seq: 3 } }),
+        sse("done", { merged: { into: "cmid-9", seq: -1 } }),
+        sse("done", { merged: { into: "cmid-9" } }),
+        sse("done", { merged: "cmid-9" }),
+      ),
+    );
+    expect(events).toEqual([
+      { kind: "done", stopReason: null },
+      { kind: "done", stopReason: null },
+      { kind: "done", stopReason: null },
+      { kind: "done", stopReason: null },
+    ]);
+  });
+});

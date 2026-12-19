@@ -100,11 +100,36 @@ export type InvokeTurnEvent =
     }
   | { kind: "profile-link"; request: ProfileLinkRequest }
   | {
+      /**
+       * The request WAITS: the conversation is answering another message, and this one goes into the next turn
+       * with everything else waiting (the per-thread queue). Sent once, right after the head; then the stream is
+       * quiet (heartbeat comments only) until this request's own `session` (it carries the batch's answer) or its
+       * `done` with `merged` (an earlier message of the batch, answered on another request).
+       */
+      kind: "queued";
+      /** This request's place among the conversation's waiting requests at arrival (1 = next), when the Router sent one. */
+      position?: number;
+    }
+  | {
       kind: "done";
       stopReason: string | null;
       /** Present when the turn ended the conversation (see `ThreadClosed`). */
       threadClosed?: ThreadClosed;
+      /**
+       * Present when this request's message was answered by ANOTHER request's turn: it waited, and the batch it
+       * joined streams its one answer on the request whose message is `into`. This request ran nothing itself; its
+       * message is stored, as the user row with seq `seq`. Absent on every turn that streamed its own answer.
+       */
+      merged?: TurnMerged;
     };
+
+/** {@link InvokeTurnEvent}'s `done.merged`: which message's request carries the batch's answer, and this message's row. */
+export interface TurnMerged {
+  /** The `clientMessageId` of the message whose request streams the answer. */
+  into: string;
+  /** This message's own user row seq. */
+  seq: number;
+}
 
 /**
  * Normalize an agent endpoint to its invoke URL (guuey#186 G3). Accepts BOTH
@@ -223,20 +248,46 @@ export async function* invokeTurn(
         // as `hitl.ask` + `turn.done outcome:"paused"` — guuey#207.)
         const parsed = parseLinkRequest(ev.data);
         if (parsed) yield { kind: "profile-link", request: parsed };
+      } else if (ev.event === "queued") {
+        // The per-thread queue (router's wire v3): this request waits for the running turn to end.
+        const position = positionOf(ev.data);
+        yield { kind: "queued", ...(position !== undefined ? { position } : {}) };
       } else if (ev.event === "done") {
         // The stream closes after this frame; yielded so a host can read the
         // pod's stop reason without private wire knowledge.
         const threadClosed = closureOf(ev.data);
+        const merged = mergedOf(ev.data);
         yield {
           kind: "done",
           stopReason: stringField(ev.data, "stopReason") ?? null,
           ...(threadClosed !== undefined ? { threadClosed } : {}),
+          ...(merged !== undefined ? { merged } : {}),
         };
       }
       // Any other (unknown) event falls through silently — additive wire
       // events never disturb a consumer.
     }
   }
+}
+
+/** A whole number at least `min`, or undefined. */
+function wholeAtLeast(value: unknown, min: number): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= min ? value : undefined;
+}
+
+/** A `queued` frame's well-formed `position` (a whole number from 1), or undefined. */
+function positionOf(data: unknown): number | undefined {
+  return typeof data === "object" && data !== null ? wholeAtLeast(Reflect.get(data, "position"), 1) : undefined;
+}
+
+/** A `done` frame's well-formed `merged` (a non-empty `into` and a whole `seq`), or undefined: a malformed one is ignored. */
+function mergedOf(data: unknown): TurnMerged | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const merged: unknown = Reflect.get(data, "merged");
+  if (typeof merged !== "object" || merged === null) return undefined;
+  const into = stringField(merged, "into");
+  const seq = wholeAtLeast(Reflect.get(merged, "seq"), 0);
+  return into !== undefined && into !== "" && seq !== undefined ? { into, seq } : undefined;
 }
 
 /** A frame's well-formed `threadClosed`, or undefined. */
