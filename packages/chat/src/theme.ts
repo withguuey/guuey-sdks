@@ -522,6 +522,58 @@ export const GUUEY_CHAT_THEME: GuueyChatTheme = {
   },
 };
 
+/**
+ * Guuey's own look on the design kit 14.2 (guuey#4549): the values of the kit's `tokens.json` (`private/kit`), so the
+ * chat drawn on Guuey's pages and in a widget whose host the analyzer could not read matches the rest of the brand.
+ * Values only: this package never imports the kit, and the widget's sync test pins every value here to `tokens.json`
+ * (`apps/widget/src/lib/guuey-theme-kit-sync.test.ts`). A host-derived or builder theme still wins colour by colour.
+ *
+ * The map (cdo's read of chat's v1, 2026-12-19): accent and onAccent = the kit's control pair; ink, inkMuted, surface,
+ * canvas = text, muted, surface, ground; canvasMuted = the side ground; error = status-error; link = text (the
+ * underline carries a link); cue = muted (a pending mark is not pressable, so it never takes the control colour).
+ *
+ * It replaces `GUUEY_CHAT_THEME` (the lime look) surface by surface; that export goes once nothing draws with it.
+ */
+export const GUUEY_THEME: GuueyChatTheme = {
+  name: "guuey",
+  colors: {
+    light: {
+      accent: "#15171C",
+      onAccent: "#FAFAF8",
+      ink: "#15171C",
+      inkMuted: "#636467",
+      surface: "#FFFFFF",
+      canvas: "#FAFAF8",
+      canvasMuted: "#EFEFED",
+      error: "#B3261E",
+      link: "#15171C",
+      cue: "#636467",
+    },
+    dark: {
+      accent: "#FAFAF8",
+      onAccent: "#15171C",
+      ink: "#FAFAF8",
+      inkMuted: "#ACADAD",
+      surface: "#27292E",
+      canvas: "#15171C",
+      canvasMuted: "#202227",
+      error: "#FF9A8F",
+      link: "#FAFAF8",
+      cue: "#ACADAD",
+    },
+  },
+  typography: {},
+  shape: {
+    radius: "soft",
+    density: "comfortable",
+    // The shared constants, not spread copies: a spread keeps this unused export in every bundle that imports the
+    // package (the widget's inline host measured +471 B), while a plain reference lets it shake out. Nothing
+    // mutates a theme's shape in place.
+    shadow: DEFAULT_CHAT_SHADOW,
+    glass: DEFAULT_CHAT_GLASS,
+  },
+};
+
 /** The candidate shape `resolveTheme` accepts: anything partial, unknown, or stale. */
 const PartialPalette = GuueyChatPalette.partial();
 const PartialTheme = z

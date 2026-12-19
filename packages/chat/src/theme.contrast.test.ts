@@ -5,7 +5,7 @@
  * regresses regresses every such app at once.
  */
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CHAT_THEME, GUUEY_CHAT_THEME, paletteChipFace, paletteCue, type GuueyChatPalette } from "./theme.js";
+import { DEFAULT_CHAT_THEME, GUUEY_CHAT_THEME, GUUEY_THEME, paletteChipFace, paletteCue, type GuueyChatPalette } from "./theme.js";
 
 /** WCAG 2.x relative luminance of a `#rrggbb` colour. */
 function luminance(hex: string): number {
@@ -51,7 +51,7 @@ const TEXT = ["ink", "inkMuted", "error", "link"] as const;
 const GROUNDS = ["surface", "canvas", "canvasMuted"] as const;
 
 describe("the shipped palettes clear AA for normal text on every ground, both modes", () => {
-  for (const theme of [DEFAULT_CHAT_THEME, GUUEY_CHAT_THEME]) {
+  for (const theme of [DEFAULT_CHAT_THEME, GUUEY_CHAT_THEME, GUUEY_THEME]) {
     for (const mode of ["light", "dark"] as const) {
       const palette = theme.colors[mode];
       for (const text of TEXT) {

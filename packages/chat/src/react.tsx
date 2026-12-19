@@ -129,5 +129,5 @@ export { facesCss, useHostFaces } from "./react/faces.js";
  * (`GuueyChat` resolves themes over it), so the re-export costs no bytes;
  * the root subpath stays the canonical home.
  */
-export { GUUEY_CHAT_THEME } from "./theme.js";
+export { GUUEY_CHAT_THEME, GUUEY_THEME } from "./theme.js";
 export { PARTS, messagePart } from "./react/parts.js";

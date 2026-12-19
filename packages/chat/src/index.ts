@@ -116,6 +116,7 @@ export {
   DEFAULT_CHAT_SHADOW,
   DEFAULT_CHAT_THEME,
   GUUEY_CHAT_THEME,
+  GUUEY_THEME,
   GuueyChatFace,
   GuueyChatPalette,
   GuueyChatTheme,
