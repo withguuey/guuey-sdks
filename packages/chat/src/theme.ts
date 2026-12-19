@@ -151,6 +151,19 @@ export function accentStandsOut(palette: GuueyChatPalette): boolean {
 }
 
 /**
+ * The words colour for a new accent: whichever of the palette's own `ink` or `canvas` reads better on it, so a
+ * changed accent never brings a colour the palette did not already have. When the accent or either candidate does
+ * not parse, the palette's stated `onAccent` stands.
+ */
+export function paletteOnAccent(palette: GuueyChatPalette, accent: string): string {
+  const fill = parseOpaqueColor(accent);
+  const ink = parseOpaqueColor(palette.ink);
+  const canvas = parseOpaqueColor(palette.canvas);
+  if (fill === null || ink === null || canvas === null) return palette.onAccent;
+  return contrastRatio(ink, fill) >= contrastRatio(canvas, fill) ? palette.ink : palette.canvas;
+}
+
+/**
  * The face of a small action chip that sits on the canvas (Retry on a
  * failed send). `"accent"`: the accent fill under its on-accent words, when
  * the accent stands out on the canvas. `"hollow"`: the surface fill, a 1px
@@ -528,7 +541,7 @@ export const GUUEY_CHAT_THEME: GuueyChatTheme = {
  * Values only: this package never imports the kit, and the widget's sync test pins every value here to `tokens.json`
  * (`apps/widget/src/lib/guuey-theme-kit-sync.test.ts`). A host-derived or builder theme still wins colour by colour.
  *
- * The map (cdo's read of chat's v1, 2026-12-19): accent and onAccent = the kit's control pair; ink, inkMuted, surface,
+ * The map: accent and onAccent = the kit's control pair; ink, inkMuted, surface,
  * canvas = text, muted, surface, ground; canvasMuted = the side ground; error = status-error; link = text (the
  * underline carries a link); cue = muted (a pending mark is not pressable, so it never takes the control colour).
  *

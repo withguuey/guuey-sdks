@@ -10,6 +10,7 @@ import {
   contrastRatio,
   paletteChipFace,
   paletteCue,
+  paletteOnAccent,
   parseOpaqueColor,
   resolveTheme,
   resolveCourtTheme,
@@ -372,5 +373,40 @@ describe("the package entry exports the measure a consumer needs to agree with t
     expect(entry.CUE_CONTRAST_FLOOR).toBe(3);
     expect(entry.parseOpaqueColor).toBe(parseOpaqueColor);
     expect(entry.contrastRatio).toBe(contrastRatio);
+  });
+});
+
+describe("paletteOnAccent: the words colour for a new accent, from the palette's own ink or canvas", () => {
+  const light = DEFAULT_CHAT_THEME.colors.light;
+  const dark = DEFAULT_CHAT_THEME.colors.dark;
+
+  it("a dark accent takes the light one of the pair, a light accent the dark one", () => {
+    // light palette: ink is dark, canvas is light
+    expect(paletteOnAccent(light, "#7A1F2B")).toBe(light.canvas);
+    expect(paletteOnAccent(light, "#E9B872")).toBe(light.ink);
+    // dark palette: ink is light, canvas is dark
+    expect(paletteOnAccent(dark, "#7A1F2B")).toBe(dark.ink);
+    expect(paletteOnAccent(dark, "#E9B872")).toBe(dark.canvas);
+  });
+
+  it("always returns the better-reading of the two, never a new colour", () => {
+    for (const accent of ["#000000", "#ffffff", "#7A1F2B", "#E9B872", "#2f6bff", "#b8ff3a", "#808080"]) {
+      for (const palette of [light, dark]) {
+        const picked = paletteOnAccent(palette, accent);
+        expect([palette.ink, palette.canvas]).toContain(picked);
+        const fill = parseOpaqueColor(accent);
+        const other = picked === palette.ink ? palette.canvas : palette.ink;
+        const a = parseOpaqueColor(picked);
+        const b = parseOpaqueColor(other);
+        if (fill === null || a === null || b === null) throw new Error("a test colour does not parse");
+        expect(contrastRatio(a, fill)).toBeGreaterThanOrEqual(contrastRatio(b, fill));
+      }
+    }
+  });
+
+  it("an accent, ink or canvas that does not parse leaves the palette's stated onAccent", () => {
+    expect(paletteOnAccent(light, "not a colour")).toBe(light.onAccent);
+    expect(paletteOnAccent({ ...light, ink: "var(--x)" }, "#7A1F2B")).toBe(light.onAccent);
+    expect(paletteOnAccent({ ...light, canvas: "transparent" }, "#7A1F2B")).toBe(light.onAccent);
   });
 });
