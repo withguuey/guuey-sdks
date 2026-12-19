@@ -150,6 +150,13 @@ import { chatCtaIdFor, createChatAnalytics, type ChatAnalytics, type ChatAnalyti
  * `hostContext` key wins field-by-field; `theme` is only filled in.
  * Exported for tests; not part of the package surface.
  */
+/**
+ * The doorbell's two console lines, one copy each for the direct ring and the queued drain (which adds "queued").
+ * Console text only, for a developer; a view hears its own `{ delivered: false, reason }`.
+ */
+export const DOORBELL_DROPPED = "[guuey] ui/message doorbell dropped: the chat is closed.";
+export const DOORBELL_SEND_THREW = "[guuey] ui/message doorbell send threw: taps withdrawn.";
+
 export function viewPropsWithThemeAnnounce(
   viewProps: TranscriptItemContext["viewProps"],
   mode: ThemeMode,
@@ -1268,7 +1275,7 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
     // The composer's one refusal: no chat, a connect card, or an ended conversation.
     if (live.composerClosed) {
       if (tap !== null) echoNow.withdraw(tap.id, "refused");
-      console.warn("[guuey] ui/message doorbell dropped — the chat is closed; the view's gesture cannot start a turn here.");
+      console.warn(DOORBELL_DROPPED);
       return Promise.resolve({ delivered: false, reason: DOORBELL_CHAT_CLOSED });
     }
     if (live.busy) {
@@ -1294,7 +1301,7 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
       });
     } catch (error) {
       if (tap !== null) echoNow.withdraw(tap.id, "not-sent");
-      console.error("[guuey] ui/message doorbell send threw — taps withdrawn.", error);
+      console.error(DOORBELL_SEND_THREW, error);
       return Promise.reject(error);
     }
     return Promise.resolve({ delivered: true });
@@ -1321,7 +1328,7 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
     if (next === undefined) return;
     const live = liveRef.current;
     if (live.composerClosed) {
-      console.warn("[guuey] queued ui/message doorbell dropped — the chat closed.");
+      console.warn(DOORBELL_DROPPED, "queued");
       for (const tap of next.taps) echoRef.current.withdraw(tap.id, "refused");
       for (const waiter of next.waiters) waiter({ delivered: false, reason: DOORBELL_CHAT_CLOSED });
       return;
@@ -1337,7 +1344,7 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
       });
     } catch (error) {
       for (const tap of next.taps) echoRef.current.withdraw(tap.id, "not-sent");
-      console.error("[guuey] queued ui/message doorbell send threw — taps withdrawn.", error);
+      console.error(DOORBELL_SEND_THREW, "queued", error);
       for (const waiter of next.waiters) waiter({ delivered: false, reason: "the chat send threw" });
       throw error;
     }

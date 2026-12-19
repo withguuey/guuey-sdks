@@ -15,7 +15,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { AgentInvokeAdapters, InvokeRequest } from "@guuey/agent-client";
 import type { McpToolCallResult, UiActionRequest } from "@guuey/mcp-apps-host";
-import { GuueyChat, viewPropsWithThemeAnnounce, type GuueyChatHandle } from "./guuey-chat.js";
+import {
+  DOORBELL_SEND_THREW,
+  GuueyChat,
+  viewPropsWithThemeAnnounce,
+  type GuueyChatHandle,
+} from "./guuey-chat.js";
 import type { ChatDebugEvent, ViewMountItem } from "../types.js";
 
 afterEach(cleanup);
@@ -502,8 +507,6 @@ class Boundary extends Component<{ children: ReactNode; onError: (error: unknown
   }
 }
 
-const SEND_THREW = "[guuey] ui/message doorbell send threw — taps withdrawn.";
-const QUEUED_SEND_THREW = "[guuey] queued ui/message doorbell send threw — taps withdrawn.";
 
 describe("a doorbell whose send throws synchronously (guuey#2254)", () => {
   it("idle ring: the drawn tap is withdrawn at once (not-sent), one console.error line carries the error, and the sink rejects with it", async () => {
@@ -552,7 +555,7 @@ describe("a doorbell whose send throws synchronously (guuey#2254)", () => {
           );
       });
       expect(outcome).toBe(sendSeam.failure);
-      expect(logged.mock.calls.filter((c) => c[0] === SEND_THREW)).toEqual([[SEND_THREW, sendSeam.failure]]);
+      expect(logged.mock.calls.filter((c) => c[0] === DOORBELL_SEND_THREW)).toEqual([[DOORBELL_SEND_THREW, sendSeam.failure]]);
     } finally {
       logged.mockRestore();
     }
@@ -629,7 +632,10 @@ describe("a doorbell whose send throws synchronously (guuey#2254)", () => {
         release();
       });
       await waitFor(() => expect(delivery).toEqual({ delivered: false, reason: "the chat send threw" }));
-      expect(logged.mock.calls.filter((c) => c[0] === QUEUED_SEND_THREW)).toEqual([[QUEUED_SEND_THREW, sendSeam.failure]]);
+      // The queued drain logs the same line, marked "queued".
+      expect(logged.mock.calls.filter((c) => c[0] === DOORBELL_SEND_THREW)).toEqual([
+        [DOORBELL_SEND_THREW, "queued", sendSeam.failure],
+      ]);
     } finally {
       logged.mockRestore();
     }
