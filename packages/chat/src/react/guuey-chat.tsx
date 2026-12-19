@@ -83,17 +83,16 @@ import {
   USER_PART_KINDS,
   type AgentInvokeAdapters,
   type InputKind,
-  type SendOptions,
   type UserPartCandidate,
   type UserPartKind,
 } from "@guuey/agent-client";
 import type { AgHitlAnswer, AgPausedAsk } from "@silverprotocol/core";
 import {
   DEFAULT_BLOCK_PRESERVING_CAPABILITIES,
-  useAgentInvoke,
   VIEW_MESSAGE_TURN_CAPABILITIES,
   withA2uiCatalogs,
 } from "@guuey/agent-client/react";
+import { useConversationInvoke, type ConversationSendOptions } from "@guuey/agent-client/internal";
 import { mountedCardProps, unavailableToolCallResult } from "@guuey/mcp-apps-host";
 import type {
   MountedCardProps,
@@ -658,7 +657,7 @@ const PENDING_KIND_CAP: { readonly [kind in UserPartKind]?: number } = {
 };
 
 /** The send options for a composer turn's parts; `undefined` for none (the body is then exactly as before). */
-function sendOptionsFor(parts: readonly UserPartCandidate[]): SendOptions | undefined {
+function sendOptionsFor(parts: readonly UserPartCandidate[]): ConversationSendOptions | undefined {
   return parts.length > 0 ? { parts } : undefined;
 }
 
@@ -669,7 +668,7 @@ function sendOptionsFor(parts: readonly UserPartCandidate[]): SendOptions | unde
  * order. `undefined` when no tap is waiting for it. The hook runs the writer
  * contract on the words.
  */
-function tapSendOptions(sent: ClaimedTap | null): SendOptions | undefined {
+function tapSendOptions(sent: ClaimedTap | null): ConversationSendOptions | undefined {
   return sent === null ? undefined : { clientMessageId: sent.id, tapLabels: sent.labels };
 }
 
@@ -827,7 +826,8 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
   // turn open until the view answers.
   const advertiseViewMessageTurns = viewMessageTurnsProp ?? kitSinkInEffect(viewProps);
   const baseCapabilities = advertiseViewMessageTurns ? VIEW_MESSAGE_TURN_CAPABILITIES : DEFAULT_BLOCK_PRESERVING_CAPABILITIES;
-  const invoke = useAgentInvoke({
+  // GuueyChat never sends a turn context, so it builds on the hook without that feature (guuey#4016).
+  const invoke = useConversationInvoke({
     endpointUrl,
     ...(appId !== undefined ? { appId } : {}),
     ...(agentMode !== undefined ? { mode: agentMode } : {}),

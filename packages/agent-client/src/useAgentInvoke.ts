@@ -31,6 +31,7 @@ import { buildInvokeBody, type InvokeBody } from "./invoke-body.js";
 import { buildInvokeBodyV2, isRequestShapeRefusal, type InvokeBodyV2 } from "./invoke-body-v2.js";
 import { AGENT_CLIENT_VERSION } from "./client-version.js";
 import { countPartKinds, partsAcknowledged } from "./parts-ack.js";
+import { TURN_CONTEXT_UNDELIVERED_NOTICE, turnContextRefusalSentence } from "./turn-context.js";
 import { AgentResponseError } from "./errors.js";
 import { withActivityObserver } from "./transport.js";
 import { CLIENT_ERROR_CODES } from "./error-codes.js";
@@ -46,7 +47,6 @@ import {
   type UserPartRefusal,
 } from "./user-parts.js";
 import { type InputKind, isInputKindRefusal } from "./input-kinds.js";
-import { describeTurnContextRefusal, validateTurnContext } from "./turn-context.js";
 import type {
   AgentInvokeAdapters,
   AgentInvokeStatus,
@@ -59,6 +59,7 @@ import type {
   SendOptions,
   StallRecoveryOptions,
   ThreadClosed,
+  TurnContextBlock,
   UseAgentInvokeOptions,
   UseAgentInvokeReturn,
 } from "./types.js";
@@ -434,7 +435,38 @@ const RESTORE_FAILED = "Couldn't restore your previous conversation — started 
 /** The close of both stream-ended faces whose history probe found no finished reply. */
 const REPLY_NOT_IN_HISTORY = "the finished reply was not found in history.";
 
+/**
+ * The turn-context feature (`SendOptions.turnContext`), whole (guuey#4016). `useAgentInvoke` passes it;
+ * `useConversationInvoke` (`./internal`) passes `null` and takes no `turnContext` at all, so a bundle built on it carries
+ * none of this feature's code.
+ */
+export interface TurnContextFeature {
+  /** The send-time judge on the server's counts and shape: the refusal sentence, or `null` to send. */
+  judge(list: readonly TurnContextBlock[]): string | null;
+  /** A turn that sent a context heard its Router's word: `delivered`, or not (an older Router says nothing). */
+  acknowledged(delivered: boolean): void;
+}
+
+/** The whole turn-context feature: the send-time judge and the developer's notice when a Router did not deliver it. */
+const TURN_CONTEXT: TurnContextFeature = {
+  judge: turnContextRefusalSentence,
+  acknowledged(delivered) {
+    // The send never fails over it (an older Router says nothing at all); the developer hears it once.
+    if (!delivered) console.warn(TURN_CONTEXT_UNDELIVERED_NOTICE);
+  },
+};
+
+/**
+ * The agent invoke hook: send, stream, history, retry, and the turn's context (`SendOptions.turnContext`): a context the
+ * server would refuse is refused here, as the turn's error, before it is sent, and `turnContextDelivered` reads the
+ * Router's word.
+ */
 export function useAgentInvoke(opts: UseAgentInvokeOptions): UseAgentInvokeReturn {
+  return useInvokeBody(opts, TURN_CONTEXT);
+}
+
+/** The hook's one body: `useAgentInvoke` with the turn-context feature, `useConversationInvoke` without it. */
+export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: TurnContextFeature | null): UseAgentInvokeReturn {
   const { endpointUrl, appId } = opts;
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   // Per-turn lifecycle (guuey#91) — derived purely from the frames below; see
@@ -811,11 +843,11 @@ export function useAgentInvoke(opts: UseAgentInvokeOptions): UseAgentInvokeRetur
       const parts: readonly UserPart[] = partsVerdict.parts;
       // The turn's context is judged here too, on the server's counts and shape (its sanitiser is the authority): a list
       // it would refuse is never sent. An empty list is the same as none.
-      const turnContextCandidate = sendOpts?.turnContext;
-      if (turnContextCandidate !== undefined && turnContextCandidate.length > 0) {
-        const contextVerdict = validateTurnContext(turnContextCandidate);
-        if (!contextVerdict.ok) {
-          setError(describeTurnContextRefusal(contextVerdict.refusal));
+      const turnContextCandidate = turnContextFeature === null ? undefined : sendOpts?.turnContext;
+      if (turnContextFeature !== null && turnContextCandidate !== undefined && turnContextCandidate.length > 0) {
+        const refusal = turnContextFeature.judge(turnContextCandidate);
+        if (refusal !== null) {
+          setError(refusal);
           setErrorCode(CLIENT_ERROR_CODES.TURN_CONTEXT_INVALID);
           markRefused();
           return;
@@ -1163,7 +1195,7 @@ export function useAgentInvoke(opts: UseAgentInvokeOptions): UseAgentInvokeRetur
         // test and a fixture (guuey#1213 — the rolling-release rule; W6 for
         // shape 2). The live refs are read HERE, at send time: an SPA route
         // change or a mode change rides the NEXT turn, never a stale memo.
-        const turnContext = sendOpts?.turnContext;
+        const turnContext = turnContextCandidate;
         const pageContext = pageContextRef.current;
         const mode = modeRef.current;
         const bodyFor = (bodyShape: RequestShape): InvokeBody | InvokeBodyV2 =>
@@ -1221,12 +1253,7 @@ export function useAgentInvoke(opts: UseAgentInvokeOptions): UseAgentInvokeRetur
               if (contextSent) {
                 const delivered = ev.turnContextDelivery === "delivered";
                 setTurnContextDelivered(delivered);
-                // The send never fails over it (an older Router says nothing at all); the developer hears it once.
-                if (!delivered) {
-                  console.warn(
-                    "useAgentInvoke: this turn's turnContext was not delivered to the agent (its Router ignored it or predates turn context). The turn went on without it.",
-                  );
-                }
+                turnContextFeature?.acknowledged(delivered);
               }
               if (ev.threadId) {
                 threadIdRef.current = ev.threadId;

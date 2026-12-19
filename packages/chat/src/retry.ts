@@ -19,7 +19,10 @@ import type { SendOptions } from "@guuey/agent-client";
 import { reissueA2uiActionText } from "@guuey/mcp-apps-host/narrowing";
 import type { UserMessageItem } from "./types.js";
 
-export function retrySendArgs(item: UserMessageItem, newId?: () => string): [string, SendOptions | undefined] {
+/** A retry's send options: a retried turn never carries a turn context, so either invoke hook's send takes them. */
+export type RetrySendOptions = Omit<SendOptions, "turnContext">;
+
+export function retrySendArgs(item: UserMessageItem, newId?: () => string): [string, RetrySendOptions | undefined] {
   if (item.inputKind !== undefined) return ["", { inputKind: item.inputKind }];
   // The text decides (never a display field): an action turn's block goes again under the new id.
   if (newId !== undefined) {
@@ -40,7 +43,7 @@ export function retrySendArgs(item: UserMessageItem, newId?: () => string): [str
  * the plan gave no id) re-sends as {@link retrySendArgs} says and stays where
  * it is. `replaces` is local to the hook and never rides the wire.
  */
-export function retryInPlaceArgs(item: UserMessageItem, newId?: () => string): [string, SendOptions | undefined] {
+export function retryInPlaceArgs(item: UserMessageItem, newId?: () => string): [string, RetrySendOptions | undefined] {
   const [text, options] = retrySendArgs(item, newId);
   if (item.state !== "failed" || item.clientMessageId === undefined) return [text, options];
   return [text, { ...options, replaces: item.clientMessageId }];

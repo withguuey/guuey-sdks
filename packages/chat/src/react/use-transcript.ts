@@ -332,7 +332,8 @@ export function useStatusElapsedMs(status: AgentInvokeStatus): number {
   return elapsedMs;
 }
 
-export function useTranscriptInputs(invoke: UseAgentInvokeReturn): UseTranscriptInputsResult {
+/** Reads the hook's state, never its send or the turn-context state, so GuueyChat's `useConversationInvoke` (guuey#4016) and `useAgentInvoke` both fit. */
+export function useTranscriptInputs(invoke: Omit<UseAgentInvokeReturn, "send" | "turnContextDelivered">): UseTranscriptInputsResult {
   const elapsedMs = useStatusElapsedMs(invoke.status);
 
   // R10 ledger (the LINK invite): the hook exposes only the LATEST pending

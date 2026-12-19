@@ -245,34 +245,37 @@ export function shape1AttachmentsOf(parts: readonly UserPart[]): TurnAttachment[
 
 /** A plain sentence for a refusal: the hook's `error` beside `PARTS_INVALID`. */
 export function describeUserPartRefusal(refusal: UserPartRefusal): string {
+  // The two subjects the sentences open with, said once (guuey#4016).
+  const part = "index" in refusal ? `Part ${refusal.index + 1}` : "";
+  const atMost = "max" in refusal ? `A message can carry at most ${refusal.max}` : "";
   switch (refusal.reason) {
     case "unsupported_kind":
-      return `Part ${refusal.index + 1} is a ${refusal.type}, which a message cannot carry.`;
+      return `${part} is a ${refusal.type}, which a message cannot carry.`;
     case "source_unsupported":
-      return `Part ${refusal.index + 1} cannot be sent that way; attach the file itself or send a link.`;
+      return `${part} cannot be sent that way; attach the file itself or send a link.`;
     case "missing_media_type":
-      return `Part ${refusal.index + 1} does not say what type of file it is.`;
+      return `${part} does not say what type of file it is.`;
     case "not_base64":
-      return `Part ${refusal.index + 1} is not base64 data.`;
+      return `${part} is not base64 data.`;
     case "too_large":
-      return `Part ${refusal.index + 1} is too large to send.`;
+      return `${part} is too large to send.`;
     case "total_too_large":
       return "These attachments are too large to send together.";
     case "too_many_parts":
-      return `A message can carry at most ${refusal.max} attachments.`;
+      return `${atMost} attachments.`;
     case "too_many_file_refs":
-      return `A message can carry at most ${refusal.max} uploaded files.`;
+      return `${atMost} uploaded files.`;
     case "too_many":
-      return `A message can carry at most ${refusal.max} ${refusal.kind === "audio" ? "recording" : "images"}.`;
+      return `${atMost} ${refusal.kind === "audio" ? "recording" : "images"}.`;
     case "not_https":
-      return `Part ${refusal.index + 1} is not an https link.`;
+      return `${part} is not an https link.`;
     case "url_too_long":
-      return `Part ${refusal.index + 1}'s link is too long.`;
+      return `${part}'s link is too long.`;
     case "bad_file_id":
-      return `Part ${refusal.index + 1} names no uploaded file, or one whose id is too long.`;
+      return `${part} names no uploaded file, or one whose id is too long.`;
     case "file_source_needs_thread":
-      return `Part ${refusal.index + 1} is an uploaded file, which can only be sent in a conversation that has already started.`;
+      return `${part} is an uploaded file, which can only be sent in a conversation that has already started.`;
     case "shape1_cannot_carry":
-      return `Part ${refusal.index + 1} cannot be sent to this agent yet: its runtime takes only attached JPEG, PNG, GIF or WebP images.`;
+      return `${part} cannot be sent to this agent yet: its runtime takes only attached JPEG, PNG, GIF or WebP images.`;
   }
 }

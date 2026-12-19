@@ -39,8 +39,6 @@ export type TurnContextVerdict =
   | { ok: true; blocks: Array<{ type: "text"; text: string }> }
   | { ok: false; refusal: TurnContextRefusal };
 
-const utf8 = new TextEncoder();
-
 /** Judge a turn's context the way the server counts it. Reads what it is given, typed or not. */
 export function validateTurnContext(list: unknown): TurnContextVerdict {
   if (!Array.isArray(list)) return { ok: false, refusal: { reason: "not_text" } };
@@ -56,16 +54,23 @@ export function validateTurnContext(list: unknown): TurnContextVerdict {
     if (typeof text !== "string") return { ok: false, refusal: { reason: "not_text", index } };
     blocks.push({ type: "text", text });
   }
-  if (utf8.encode(JSON.stringify(blocks)).byteLength > TURN_CONTEXT_MAX_BYTES) {
+  // The encoder is made here, not at module load, so a bundle that never judges a turn's context carries none of this file.
+  if (new TextEncoder().encode(JSON.stringify(blocks)).byteLength > TURN_CONTEXT_MAX_BYTES) {
     return { ok: false, refusal: { reason: "too_large", max: TURN_CONTEXT_MAX_BYTES } };
   }
   return { ok: true, blocks };
 }
 
+/** The subject every refusal sentence names, said once (and the words a bundle without this feature never carries). */
+export const TURN_CONTEXT_SUBJECT = "message's context";
+
+/** The developer's notice when a turn's context was not delivered to the agent. */
+export const TURN_CONTEXT_UNDELIVERED_NOTICE =
+  "useAgentInvoke: this turn's turnContext was not delivered to the agent (its Router ignored it or predates turn context). The turn went on without it.";
+
 /** One sentence for the person or the developer: which rule, and the cap or the block. */
 export function describeTurnContextRefusal(refusal: TurnContextRefusal): string {
-  // The subject every sentence names, said once.
-  const context = "message's context";
+  const context = TURN_CONTEXT_SUBJECT;
   switch (refusal.reason) {
     case "too_many_blocks":
       return `This ${context} has more than ${refusal.max} blocks.`;
@@ -78,4 +83,10 @@ export function describeTurnContextRefusal(refusal: TurnContextRefusal): string 
         ? `This ${context} must be a list of text blocks.`
         : `Block ${refusal.index + 1} of this ${context} has no text.`;
   }
+}
+
+/** The send-time judge (`TurnContextJudge`): the refusal sentence for a list the server would refuse, else `null`. */
+export function turnContextRefusalSentence(list: readonly unknown[]): string | null {
+  const verdict = validateTurnContext(list);
+  return verdict.ok ? null : describeTurnContextRefusal(verdict.refusal);
 }

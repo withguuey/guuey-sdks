@@ -459,11 +459,12 @@ describe("the echo relay is substituted only where the kit's relay AND the kit's
 // sink's withdraw-log-reject handling is defense in depth for any future
 // synchronous step between `markSent` and the turn.
 const sendThrow = vi.hoisted(() => ({ armed: false, failure: new Error("send threw synchronously") }));
-vi.mock(import("@guuey/agent-client/react"), async (importOriginal) => {
+vi.mock(import("@guuey/agent-client/internal"), async (importOriginal) => {
+  // GuueyChat's hook (guuey#4016: `useConversationInvoke`, the invoke hook without the turn-context feature).
   const actual = await importOriginal();
-  type Invoke = ReturnType<typeof actual.useAgentInvoke>;
-  const useAgentInvoke = (...args: Parameters<typeof actual.useAgentInvoke>): Invoke => {
-    const invoke = actual.useAgentInvoke(...args);
+  type Invoke = ReturnType<typeof actual.useConversationInvoke>;
+  const useConversationInvoke = (...args: Parameters<typeof actual.useConversationInvoke>): Invoke => {
+    const invoke = actual.useConversationInvoke(...args);
     const realSend = invoke.send;
     const send = useCallback<Invoke["send"]>(
       (...sendArgs) => {
@@ -474,7 +475,7 @@ vi.mock(import("@guuey/agent-client/react"), async (importOriginal) => {
     );
     return { ...invoke, send };
   };
-  return { ...actual, useAgentInvoke };
+  return { ...actual, useConversationInvoke };
 });
 afterEach(() => {
   sendThrow.armed = false;

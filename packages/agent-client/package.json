@@ -35,6 +35,12 @@
       "types": "./dist/transport.d.ts",
       "import": "./dist/transport.js",
       "default": "./dist/transport.js"
+    },
+    "./internal": {
+      "react-native": "./src/internal.ts",
+      "types": "./dist/internal.d.ts",
+      "import": "./dist/internal.js",
+      "default": "./dist/internal.js"
     }
   },
   "scripts": {
@@ -85,6 +91,11 @@
         "types": "./dist/transport.d.ts",
         "import": "./dist/transport.js",
         "default": "./dist/transport.js"
+      },
+      "./internal": {
+        "types": "./dist/internal.d.ts",
+        "import": "./dist/internal.js",
+        "default": "./dist/internal.js"
       }
     }
   },
