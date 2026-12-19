@@ -230,8 +230,8 @@ importers:
         specifier: workspace:*
         version: link:../mcp-apps-host
       '@silverprotocol/core':
-        specifier: 0.12.11
-        version: 0.12.11
+        specifier: 0.12.16
+        version: 0.12.16
     devDependencies:
       '@testing-library/dom':
         specifier: ^10.0.0
@@ -303,11 +303,11 @@ importers:
         specifier: workspace:*
         version: link:../mcp-apps-host
       '@silverprotocol/core':
-        specifier: 0.12.11
-        version: 0.12.11
+        specifier: 0.12.16
+        version: 0.12.16
       '@silverprotocol/richtext':
-        specifier: 0.12.11
-        version: 0.12.11
+        specifier: 0.12.16
+        version: 0.12.16
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -373,17 +373,17 @@ importers:
         specifier: ~1.32.0
         version: 1.32.2(supports-color@8.1.1)(zod@4.6.7)
       '@silverprotocol/claude-agent-sdk':
-        specifier: 0.12.11
-        version: 0.12.11(@anthropic-ai/claude-agent-sdk@0.3.282(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7))
+        specifier: 0.12.16
+        version: 0.12.16(@anthropic-ai/claude-agent-sdk@0.3.282(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7))
       '@silverprotocol/core':
-        specifier: 0.12.11
-        version: 0.12.11
+        specifier: 0.12.16
+        version: 0.12.16
       '@silverprotocol/google-adk':
-        specifier: 0.12.11
-        version: 0.12.11(@google/adk@2.1.0(@grpc/grpc-js@1.14.5)(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1))
+        specifier: 0.12.16
+        version: 0.12.16(@google/adk@2.1.0(@grpc/grpc-js@1.14.5)(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1))
       '@silverprotocol/openai-agents':
-        specifier: 0.12.11
-        version: 0.12.11(@openai/agents@0.18.0(supports-color@8.1.1)(ws@8.23.0)(zod@4.6.7))
+        specifier: 0.12.16
+        version: 0.12.16(@openai/agents@0.18.0(supports-color@8.1.1)(ws@8.23.0)(zod@4.6.7))
       esbuild:
         specifier: ^0.25.12
         version: 0.25.12
@@ -547,8 +547,8 @@ importers:
         specifier: ^1.7.5
         version: 1.7.5(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(zod@4.6.7)
       '@silverprotocol/core':
-        specifier: 0.12.11
-        version: 0.12.11
+        specifier: 0.12.16
+        version: 0.12.16
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -587,8 +587,8 @@ importers:
         specifier: workspace:*
         version: link:../worker
       '@silverprotocol/core':
-        specifier: 0.12.11
-        version: 0.12.11
+        specifier: 0.12.16
+        version: 0.12.16
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -615,8 +615,8 @@ importers:
   packages/worker:
     dependencies:
       '@silverprotocol/core':
-        specifier: 0.12.11
-        version: 0.12.11
+        specifier: 0.12.16
+        version: 0.12.16
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -1919,8 +1919,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@silverprotocol/claude-agent-sdk@0.12.11':
-    resolution: {integrity: sha512-xwIWzMrexjPv3n6MfAi00s7v5nLHOBXlyCi39BEdA+sPH6XPJAnKhdJr8rglEgL7oUAyq3mapR+i+RGoa0Ejpw==}
+  '@silverprotocol/claude-agent-sdk@0.12.16':
+    resolution: {integrity: sha512-vRwwgWRi9KnNd2hW2DzPfNWXtO5jZr/jp2K8kkEIIlvmF2c5BJ0kV4cxy5rZk7ZeUnD7BF6n0QlNqdhUJ/fD7w==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@anthropic-ai/claude-agent-sdk': '>=0.2.76 <0.4'
@@ -1928,12 +1928,12 @@ packages:
       '@anthropic-ai/claude-agent-sdk':
         optional: true
 
-  '@silverprotocol/core@0.12.11':
-    resolution: {integrity: sha512-Jcb1ResakNE2eRJ5m2IXQJw7z8Jh+ZeL5LgRW4BA7VWZzvCRyKj7vc/unPACxuNCtPn3uBQG1+9VmT5bR+EiJA==}
+  '@silverprotocol/core@0.12.16':
+    resolution: {integrity: sha512-20FTS03QH8ZgCJq2QnnHHtAnnDBK45y/eCr34c9vdBLUylnDeWLiDXyCLpSSC8KEehtm018Ru9DXR2+oNNw17w==}
     engines: {node: '>=22.12.0'}
 
-  '@silverprotocol/google-adk@0.12.11':
-    resolution: {integrity: sha512-sah2UE47pPLqbIDO3G3xyrXD7P3bSI0I2q/0iEoKLlojZzDQLqea7zjNFrLz1+8gcmd3xvWXzygVhOKRvENP+A==}
+  '@silverprotocol/google-adk@0.12.16':
+    resolution: {integrity: sha512-n4KB7rD2A7wobwykDC1yM6CZlNWnbokDNmSYtreS8/eaYJCvZUNGGmMZSM9F4YRbrp0tUaEgEWgI74/jSQw/gQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@google/adk': '>=1.0.0 <3'
@@ -1941,8 +1941,8 @@ packages:
       '@google/adk':
         optional: true
 
-  '@silverprotocol/openai-agents@0.12.11':
-    resolution: {integrity: sha512-6rlLnSdoVgTTVqTPwN+nc2X0OIzxkda232ib/QWgiRz38nTk+ZS2r/zC7hW9Y1rndfUtX86YTfhJaQjme0R3uw==}
+  '@silverprotocol/openai-agents@0.12.16':
+    resolution: {integrity: sha512-+DemxeyobmYDg6G/4aRe/nHvF1DzXay9xw7RWupbZ6M6Z0CDAOY5gFZSEVx2Jy0oh0dBWFVD4t1U/Ignw76aYw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@openai/agents': '>=0.2.0 <0.22'
@@ -1950,8 +1950,8 @@ packages:
       '@openai/agents':
         optional: true
 
-  '@silverprotocol/richtext@0.12.11':
-    resolution: {integrity: sha512-6s9atPlVCEnZkND/wvPpPQiQYPxRjSTjOHQsffB6RINlAbADHs8CzUbMc7CDcXF1OErL0E/FQMtXgo1NXh4lKA==}
+  '@silverprotocol/richtext@0.12.16':
+    resolution: {integrity: sha512-mdrnEN6iUWgpQzrqoKtjOJyk35F370CK38htI4xJIEg0wOow105nSzH+3AiWsm0b3ddsTdpK0ptcNHp1R32tXA==}
     engines: {node: '>=22.12.0'}
 
   '@sinclair/typebox@0.27.12':
@@ -5215,29 +5215,29 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.62.2':
     optional: true
 
-  '@silverprotocol/claude-agent-sdk@0.12.11(@anthropic-ai/claude-agent-sdk@0.3.282(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7))':
+  '@silverprotocol/claude-agent-sdk@0.12.16(@anthropic-ai/claude-agent-sdk@0.3.282(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7))':
     dependencies:
-      '@silverprotocol/core': 0.12.11
+      '@silverprotocol/core': 0.12.16
     optionalDependencies:
       '@anthropic-ai/claude-agent-sdk': 0.3.282(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7)
 
-  '@silverprotocol/core@0.12.11':
+  '@silverprotocol/core@0.12.16':
     dependencies:
       zod: 4.6.7
 
-  '@silverprotocol/google-adk@0.12.11(@google/adk@2.1.0(@grpc/grpc-js@1.14.5)(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1))':
+  '@silverprotocol/google-adk@0.12.16(@google/adk@2.1.0(@grpc/grpc-js@1.14.5)(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1))':
     dependencies:
-      '@silverprotocol/core': 0.12.11
+      '@silverprotocol/core': 0.12.16
     optionalDependencies:
       '@google/adk': 2.1.0(@grpc/grpc-js@1.14.5)(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(express@5.2.1(supports-color@8.1.1))(supports-color@8.1.1)
 
-  '@silverprotocol/openai-agents@0.12.11(@openai/agents@0.18.0(supports-color@8.1.1)(ws@8.23.0)(zod@4.6.7))':
+  '@silverprotocol/openai-agents@0.12.16(@openai/agents@0.18.0(supports-color@8.1.1)(ws@8.23.0)(zod@4.6.7))':
     dependencies:
-      '@silverprotocol/core': 0.12.11
+      '@silverprotocol/core': 0.12.16
     optionalDependencies:
       '@openai/agents': 0.18.0(supports-color@8.1.1)(ws@8.23.0)(zod@4.6.7)
 
-  '@silverprotocol/richtext@0.12.11': {}
+  '@silverprotocol/richtext@0.12.16': {}
 
   '@sinclair/typebox@0.27.12': {}
 

@@ -66,8 +66,8 @@
   "dependencies": {
     "@guuey/agent-client": "workspace:*",
     "@guuey/mcp-apps-host": "workspace:*",
-    "@silverprotocol/core": "0.12.11",
-    "@silverprotocol/richtext": "0.12.11",
+    "@silverprotocol/core": "0.12.16",
+    "@silverprotocol/richtext": "0.12.16",
     "zod": "^4.3.6"
   },
   "peerDependencies": {

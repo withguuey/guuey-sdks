@@ -40,7 +40,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@silverprotocol/core": "0.12.11"
+    "@silverprotocol/core": "0.12.16"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

@@ -47,7 +47,7 @@
   "dependencies": {
     "@ggui-ai/protocol": "0.29.0",
     "@modelcontextprotocol/ext-apps": "^1.7.5",
-    "@silverprotocol/core": "0.12.11"
+    "@silverprotocol/core": "0.12.16"
   },
   "peerDependencies": {
     "react": ">=18"
