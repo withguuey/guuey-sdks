@@ -4,6 +4,7 @@ import {
   DEFAULT_CHAT_SHADOW,
   DEFAULT_CHAT_THEME,
   GUUEY_CHAT_THEME,
+  GUUEY_THEME,
   GuueyChatFace,
   GuueyChatTheme,
   accentStandsOut,
@@ -408,5 +409,28 @@ describe("paletteOnAccent: the words colour for a new accent, from the palette's
     expect(paletteOnAccent(light, "not a colour")).toBe(light.onAccent);
     expect(paletteOnAccent({ ...light, ink: "var(--x)" }, "#7A1F2B")).toBe(light.onAccent);
     expect(paletteOnAccent({ ...light, canvas: "transparent" }, "#7A1F2B")).toBe(light.onAccent);
+  });
+});
+
+describe("GUUEY_THEME is flat: no glass, no shadow, and a stated shape still wins", () => {
+  it("parses, and its shape is opaque with no blur and a zero-intensity ink shadow", () => {
+    expect(GuueyChatTheme.safeParse(GUUEY_THEME).success).toBe(true);
+    expect(GUUEY_THEME.shape.glass).toEqual({ opacity: 1, blur: 0 });
+    expect(GUUEY_THEME.shape.shadow).toEqual({ color: "#15171C", intensity: 0 });
+  });
+
+  it("resolved over it, an unthemed candidate stays flat, and a stated glass or shadow wins whole", () => {
+    const plain = resolveTheme({}, GUUEY_THEME);
+    expect(plain.shape.glass).toEqual({ opacity: 1, blur: 0 });
+    expect(plain.shape.shadow?.intensity).toBe(0);
+    const stated = resolveTheme({ shape: { glass: { opacity: 0.8 }, shadow: { intensity: 0.3 } } }, GUUEY_THEME);
+    expect(stated.shape.glass).toEqual({ opacity: 0.8 });
+    expect(stated.shape.shadow).toEqual({ intensity: 0.3 });
+  });
+
+  it("the package default and the lime look keep their frosted glass and shadow", () => {
+    expect(DEFAULT_CHAT_THEME.shape.glass).toEqual(DEFAULT_CHAT_GLASS);
+    expect(GUUEY_CHAT_THEME.shape.glass).toEqual(DEFAULT_CHAT_GLASS);
+    expect(GUUEY_CHAT_THEME.shape.shadow).toEqual(DEFAULT_CHAT_SHADOW);
   });
 });

@@ -546,6 +546,7 @@ export const GUUEY_CHAT_THEME: GuueyChatTheme = {
  * underline carries a link); cue = muted (a pending mark is not pressable, so it never takes the control colour).
  *
  * It replaces `GUUEY_CHAT_THEME` (the lime look) surface by surface; that export goes once nothing draws with it.
+ * Unlike that look and the package default, it is flat: no frosted glass, no shadow.
  */
 export const GUUEY_THEME: GuueyChatTheme = {
   name: "guuey",
@@ -579,11 +580,11 @@ export const GUUEY_THEME: GuueyChatTheme = {
   shape: {
     radius: "soft",
     density: "comfortable",
-    // The shared constants, not spread copies: a spread keeps this unused export in every bundle that imports the
-    // package (the widget's inline host measured +471 B), while a plain reference lets it shake out. Nothing
-    // mutates a theme's shape in place.
-    shadow: DEFAULT_CHAT_SHADOW,
-    glass: DEFAULT_CHAT_GLASS,
+    // Flat: an opaque panel with no blur and no shadow; its edge is a 1px line. Glass and shadow stay things a
+    // builder's theme may state, and a stated value wins whole. The colour is the kit's ink, so a theme that turns
+    // the shadow on without naming a colour casts ink. A stated `{ opacity: 1 }` is the documented glass opt-out.
+    shadow: { color: "#15171C", intensity: 0 },
+    glass: { opacity: 1, blur: 0 },
   },
 };
 
