@@ -13,6 +13,7 @@ import { GuueyChat, kitSinkInEffect, viewPropsWithThemeAnnounce, type GuueyChatH
 import { VIEW_MESSAGE_TURN_CAPABILITIES } from "@guuey/agent-client/react";
 import { AgClientCapabilities } from "@silverprotocol/core";
 import type { PlanViewSummary, ViewMountItem } from "../types.js";
+import { defaultChatStrings } from "../strings.js";
 import { GUUEY_CHAT_THEME,
   DEFAULT_CHAT_THEME,
 } from "../theme.js";
@@ -206,6 +207,89 @@ describe("<GuueyChat> composer", () => {
   });
 });
 
+/** The per-thread queue: the first request runs and holds; every later one is queued and holds, until aborted. */
+function queueAdapters() {
+  const calls: InvokeRequest[] = [];
+  const held = (signal: AbortSignal): Promise<never> =>
+    new Promise<never>((_, reject) => {
+      const abort = (): void => reject(new DOMException("aborted", "AbortError"));
+      if (signal.aborted) abort();
+      else signal.addEventListener("abort", abort, { once: true });
+    });
+  const adapters: AgentInvokeAdapters = {
+    storage: { load: () => null, save: () => {} },
+    generateId: (() => {
+      let n = 0;
+      return () => `cmid-${n++}`;
+    })(),
+    transport: async function* (req) {
+      calls.push(req);
+      if (calls.length === 1) {
+        yield SESSION_FRAME;
+        yield TEXT_FRAME;
+      } else {
+        yield 'event: queued\ndata: {"position":1}\n\n';
+      }
+      await held(req.signal);
+    },
+  };
+  return { adapters, calls };
+}
+
+describe("<GuueyChat> the per-thread queue (sending while the agent answers)", () => {
+  async function queueOne() {
+    const q = queueAdapters();
+    renderChat(q.adapters);
+    const input = screen.getByLabelText("Message");
+    fireEvent.change(input, { target: { value: "first" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByRole("button", { name: "Stop" });
+    // Typed words bring Send back beside Stop, and Enter sends at once.
+    fireEvent.change(input, { target: { value: "second" } });
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(q.calls).toHaveLength(2));
+    expect((input as HTMLTextAreaElement).value).toBe("");
+    await screen.findByText(defaultChatStrings.userWaiting);
+    return { ...q, input: input as HTMLTextAreaElement };
+  }
+
+  it("a message sent mid-reply goes at once and waits under its bubble, with Edit and Remove", async () => {
+    const { calls } = await queueOne();
+    expect(screen.getByText("second")).toBeTruthy();
+    expect(screen.getByRole("button", { name: defaultChatStrings.userEditWaitingLabel })).toBeTruthy();
+    expect(screen.getByRole("button", { name: defaultChatStrings.userRemoveWaitingLabel })).toBeTruthy();
+    expect(calls[0]?.signal.aborted).toBe(false);
+  });
+
+  it("Remove takes the waiting message out: its request closes and its bubble leaves; the reply runs on", async () => {
+    const { calls } = await queueOne();
+    fireEvent.click(screen.getByRole("button", { name: defaultChatStrings.userRemoveWaitingLabel }));
+    await waitFor(() => expect(screen.queryByText("second")).toBeNull());
+    expect(calls[1]?.signal.aborted).toBe(true);
+    expect(calls[0]?.signal.aborted).toBe(false);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  });
+
+  it("Edit puts its words back in the field and takes it out of the queue", async () => {
+    const { calls, input } = await queueOne();
+    fireEvent.change(input, { target: { value: "draft" } });
+    fireEvent.click(screen.getByRole("button", { name: defaultChatStrings.userEditWaitingLabel }));
+    await waitFor(() => expect(input.value).toBe("second\n\ndraft"));
+    expect(calls[1]?.signal.aborted).toBe(true);
+    expect(screen.queryByText(defaultChatStrings.userWaiting)).toBeNull();
+  });
+
+  it("Stop ends the reply and puts every waiting message's words back in the field", async () => {
+    const { calls, input } = await queueOne();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(input.value).toBe("second"));
+    expect(calls.every((c) => c.signal.aborted)).toBe(true);
+    await waitFor(() => expect(screen.getAllByText("Stopped.").length).toBeGreaterThan(0));
+    expect(screen.queryByText(defaultChatStrings.userWaiting)).toBeNull();
+  });
+});
+
 /** Render with a ref and return the attached handle (throws if missing). */
 function renderWithHandle(
   adapters: AgentInvokeAdapters,
@@ -306,17 +390,22 @@ describe("<GuueyChat> composer during a ggui_consume listen (guuey#1038)", () =>
     expect(JSON.stringify(calls[1]!.body)).toContain("ack");
   });
 
-  it("an ordinary tool call still holds the composer — only a listen is a turn waiting on the user", async () => {
+  it("an ordinary turn is never ended by a reply — only a listen is: Stop stays, and Send (beside it) queues", async () => {
     const { adapters, calls } = scriptedAdapters({ holdOpen: true });
     renderChat(adapters);
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "go" } });
     fireEvent.submit(input.closest("form")!);
     await waitFor(() => expect(calls).toHaveLength(1));
-    fireEvent.change(input, { target: { value: "again" } });
-    // Held mid-turn by a normal response: Stop is offered, not Send.
+    // Held mid-turn by a normal response: Stop is offered; with words typed, Send is offered beside it.
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    fireEvent.change(input, { target: { value: "again" } });
+    expect(screen.queryByRole("button", { name: "Send" })).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeNull();
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    // The per-thread queue: the reply goes as its own request and the running turn is not cut.
+    expect(calls[0]!.signal.aborted).toBe(false);
   });
 });
 

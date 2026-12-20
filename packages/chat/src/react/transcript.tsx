@@ -226,6 +226,8 @@ export interface TranscriptProps
     TranscriptItemContext,
     | "onToggle"
     | "onRetry"
+    | "onEditWaiting"
+    | "onRemoveWaiting"
     | "onPromptAction"
     | "onErrorAction"
     | "resolvedMounts"
@@ -279,6 +281,8 @@ export function Transcript(props: TranscriptProps): ReactNode {
     style,
     onToggle,
     onRetry,
+    onEditWaiting,
+    onRemoveWaiting,
     onPromptAction,
     onErrorAction,
     resolvedMounts,
@@ -310,6 +314,8 @@ export function Transcript(props: TranscriptProps): ReactNode {
       strings,
       onToggle,
       onRetry,
+      ...(onEditWaiting !== undefined ? { onEditWaiting } : {}),
+      ...(onRemoveWaiting !== undefined ? { onRemoveWaiting } : {}),
       onPromptAction,
       onErrorAction,
       resolvedMounts,
@@ -323,7 +329,7 @@ export function Transcript(props: TranscriptProps): ReactNode {
       ...(onA2uiAction !== undefined ? { onA2uiAction } : {}),
       ...(a2uiActionsReady !== undefined ? { a2uiActionsReady } : {}),
     }),
-    [strings, onToggle, onRetry, onPromptAction, onErrorAction, resolvedMounts, retiredMounts, onViewPhase, onViewDiagnosis, onViewRef, viewProps, edits, a2uiIcon, onA2uiAction, a2uiActionsReady],
+    [strings, onToggle, onRetry, onEditWaiting, onRemoveWaiting, onPromptAction, onErrorAction, resolvedMounts, retiredMounts, onViewPhase, onViewDiagnosis, onViewRef, viewProps, edits, a2uiIcon, onA2uiAction, a2uiActionsReady],
   );
 
   // ── Windowing ────────────────────────────────────────────────────────

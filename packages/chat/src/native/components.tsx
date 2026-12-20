@@ -277,7 +277,7 @@ export function NativeUserMessage({ item, ctx }: ItemProps<UserMessageItem>): Re
   // the native directive collapse is its own leg.
   if (item.directive && item.tapLabels !== undefined) {
     return (
-      <View style={{ alignItems: "flex-end", gap: 4, opacity: item.state === "sending" ? 0.6 : 1 }}>
+      <View style={{ alignItems: "flex-end", gap: 4, opacity: item.state === "sending" || item.state === "waiting" ? 0.6 : 1 }}>
         <NativeActionWords labels={item.tapLabels} ctx={ctx} />
         <NativeSendFailed item={item} ctx={ctx} />
       </View>
@@ -287,7 +287,7 @@ export function NativeUserMessage({ item, ctx }: ItemProps<UserMessageItem>): Re
   // empty bubble.
   if (item.inputKind !== undefined) {
     return (
-      <View style={{ alignItems: "flex-end", gap: 4, opacity: item.state === "sending" ? 0.6 : 1 }}>
+      <View style={{ alignItems: "flex-end", gap: 4, opacity: item.state === "sending" || item.state === "waiting" ? 0.6 : 1 }}>
         <Text style={{ color: tokens.palette.inkMuted, fontSize: tokens.fontSize - 2, fontFamily: tokens.fontFamily }}>
           {ctx.strings.contextOnlyTurn}
         </Text>
@@ -299,7 +299,7 @@ export function NativeUserMessage({ item, ctx }: ItemProps<UserMessageItem>): Re
   // muted-ink border, the words in ink, at full opacity.
   const failed = item.state === "failed";
   return (
-    <View style={{ alignItems: "flex-end", gap: 4, opacity: item.state === "sending" ? 0.6 : 1 }}>
+    <View style={{ alignItems: "flex-end", gap: 4, opacity: item.state === "sending" || item.state === "waiting" ? 0.6 : 1 }}>
       <View
         style={{
           maxWidth: "82%",

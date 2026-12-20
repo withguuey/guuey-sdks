@@ -1495,6 +1495,10 @@ const CODE_COPY: Record<string, (s: import("./strings.js").ChatStrings) => strin
   // guuey#4396: the conversation cannot take a message for now: its own plain
   // line; the transient family's Retry stays, and nothing re-sends it by itself.
   CONVERSATION_UNAVAILABLE: (s) => s.errorConversationUnavailable,
+  // The per-thread queue's two client codes: a full queue, and a waiting message that did not run. Their own plain
+  // lines; the transient family's Retry stays, and nothing re-sends either by itself.
+  QUEUE_FULL: (s) => s.errorQueueFull,
+  NOT_RUN: (s) => s.errorNotRun,
 };
 
 /**
@@ -1507,6 +1511,8 @@ const RETRY_TONE_CODES: ReadonlySet<string> = new Set([
   "SESSION_BUSY",
   "TURN_INTERRUPTED",
   "CONVERSATION_UNAVAILABLE",
+  "QUEUE_FULL",
+  "NOT_RUN",
 ]);
 
 /**
@@ -1957,7 +1963,8 @@ export function planTranscript(
     // line is its words, through the tap-label reader (a control or bidi
     // character reads as no words); its block folds into the surface it names.
     const actionTurn = parseA2uiActionText(user.text);
-    if (actionTurn !== undefined) a2ui?.action(actionTurn, sendState);
+    // A waiting action turn is still on its way, as far as its surface is concerned.
+    if (actionTurn !== undefined) a2ui?.action(actionTurn, sendState === "waiting" ? "sending" : sendState);
     const asAction = policy.userMessage.collapseDirectives && actionTurn !== undefined;
     const directive = asAction || (policy.userMessage.collapseDirectives && isViewDirectiveText(user.text));
     const actionSummary = asAction ? readTapLabels([actionTurn.summary])?.[0] : undefined;
@@ -1984,8 +1991,9 @@ export function planTranscript(
         : {}),
       // guuey#2453: the refused bubble wears the error item's tone rule.
       ...(refusal !== null && refusal.tone !== undefined ? { failureTone: refusal.tone } : {}),
-      // guuey#2608: the id a Retry names so its re-send takes this row's place.
-      ...(sendState === "failed" && user.clientMessageId !== undefined
+      // guuey#2608: the id a Retry names so its re-send takes this row's place; and the id a waiting
+      // message's Edit and Remove name.
+      ...((sendState === "failed" || sendState === "waiting") && user.clientMessageId !== undefined
         ? { clientMessageId: user.clientMessageId }
         : {}),
       directive,

@@ -11,7 +11,7 @@
  * freezes the voice).
  */
 import type { PreGenerationRefusal } from "@guuey/mcp-apps-host";
-import { WAKE_TIMED_OUT_MESSAGE } from "@guuey/agent-client";
+import { NOT_RUN_MESSAGE, WAKE_TIMED_OUT_MESSAGE } from "@guuey/agent-client";
 import { isGguiProtocolTool } from "./listen.js";
 
 export interface ChatStrings {
@@ -160,6 +160,17 @@ export interface ChatStrings {
    * Retry; nothing re-sends it by itself.
    */
   errorConversationUnavailable: string;
+  /**
+   * The per-thread queue, client code QUEUE_FULL: the message was not sent because the conversation already holds
+   * its most messages waiting for a reply, all of them the reader's own. Retry tone, the in-place Retry; the SDK
+   * never re-sends it by itself.
+   */
+  errorQueueFull: string;
+  /**
+   * The per-thread queue, client code NOT_RUN: a message that was waiting for its turn did not run, and nothing was
+   * stored. Retry tone, the in-place Retry (the same message, the same key).
+   */
+  errorNotRun: string;
 
   /** R3/R4. */
   toolGroup: (count: number) => string;
@@ -195,6 +206,16 @@ export interface ChatStrings {
    */
   userCouldntSend: string;
   userRetry: string;
+  /**
+   * R0, the per-thread queue: the quiet line under a message that waits for its turn (sent while the agent was
+   * answering), and its two controls, each with its spoken name. Edit puts its words back in the field (the edited
+   * message goes at the end); Remove takes it out of the queue. Neither is offered once its turn has started.
+   */
+  userWaiting: string;
+  userEditWaiting: string;
+  userEditWaitingLabel: string;
+  userRemoveWaiting: string;
+  userRemoveWaitingLabel: string;
   /**
    * R0 directive collapse (guuey#422): the calm label for a forwarded
    * view-directive turn that carries no tapped words. Since guuey#2031 it is a
@@ -562,6 +583,8 @@ export const defaultChatStrings: ChatStrings = {
   errorSessionBusy: "The agent is still answering a message. Try again in a few seconds.",
   errorInterrupted: "This reply was cut off before it finished. Please try again.",
   errorConversationUnavailable: "This conversation can't continue right now. Please try again later.",
+  errorQueueFull: "Not sent. Your earlier messages are still waiting for a reply. Try again once it arrives.",
+  errorNotRun: NOT_RUN_MESSAGE,
   errorInvalid: "The app sent a request the agent couldn't read.",
   errorPartsUnsupported: "This agent can't read this attachment yet. Send your message without it.",
   errorPartsInvalid: "That attachment can't be sent. Try a smaller file, fewer at a time, or a JPEG, PNG, GIF or WebP image.",
@@ -596,6 +619,11 @@ export const defaultChatStrings: ChatStrings = {
 
   userCouldntSend: "Couldn't send",
   userRetry: "Retry",
+  userWaiting: "Waiting to send",
+  userEditWaiting: "Edit",
+  userEditWaitingLabel: "Edit waiting message",
+  userRemoveWaiting: "Remove",
+  userRemoveWaitingLabel: "Remove waiting message",
   directiveContinuation: "Continuing from your action…",
   tappedLabelPrefix: "You chose:",
   contextOnlyTurn: "Sent from the page",

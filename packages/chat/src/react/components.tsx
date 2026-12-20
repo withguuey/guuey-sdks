@@ -68,6 +68,12 @@ export interface TranscriptItemContext {
   /** R0 failed-send retry. */
   onRetry?: (item: UserMessageItem) => void;
   /**
+   * R0, the per-thread queue: a waiting message's Edit (its words back in the field) and Remove. Without them the
+   * waiting line draws with no controls.
+   */
+  onEditWaiting?: (item: UserMessageItem) => void;
+  onRemoveWaiting?: (item: UserMessageItem) => void;
+  /**
    * R10 prompt actions — the host owns what accept/decline DO. A hitl card
    * with declared grant modes reports the pick as `{ grantModeId }` (spec
    * draft.2); plain accepts stay the `"accept"` string.
@@ -227,6 +233,36 @@ function CopyButton({ text, ctx }: { text: string; ctx: TranscriptItemContext })
 
 // ─── R0 ────────────────────────────────────────────────────────────────────
 
+/** The waiting line + Edit and Remove under a message waiting for its turn (the per-thread queue). */
+function SendWaiting({ item, ctx }: ItemProps<UserMessageItem>): ReactNode {
+  if (item.state !== "waiting") return null;
+  return (
+    <p className="guuey-chat-send-waiting" role="status">
+      {ctx.strings.userWaiting}
+      {ctx.onEditWaiting !== undefined ? (
+        <button
+          type="button"
+          className="guuey-chat-waiting-edit"
+          aria-label={ctx.strings.userEditWaitingLabel}
+          onClick={() => ctx.onEditWaiting?.(item)}
+        >
+          {ctx.strings.userEditWaiting}
+        </button>
+      ) : null}
+      {ctx.onRemoveWaiting !== undefined ? (
+        <button
+          type="button"
+          className="guuey-chat-waiting-remove"
+          aria-label={ctx.strings.userRemoveWaitingLabel}
+          onClick={() => ctx.onRemoveWaiting?.(item)}
+        >
+          {ctx.strings.userRemoveWaiting}
+        </button>
+      ) : null}
+    </p>
+  );
+}
+
 /** The couldn't-send line + Retry under a failed R0/R0b turn. */
 function SendFailed({ item, ctx }: ItemProps<UserMessageItem>): ReactNode {
   if (item.state !== "failed") return null;
@@ -306,7 +342,7 @@ export function DefaultUserMessage({ item, ctx }: ItemProps<UserMessageItem>): R
     return (
       <div
         className={`guuey-chat-action-turn guuey-chat-user-directive guuey-chat-user-${item.state}${
-          item.state === "sending" ? " guuey-chat-action-sending" : ""
+          item.state === "sending" || item.state === "waiting" ? " guuey-chat-action-sending" : ""
         }`}
         part={messagePart("user")}
       >
@@ -326,6 +362,7 @@ export function DefaultUserMessage({ item, ctx }: ItemProps<UserMessageItem>): R
             <div className="guuey-chat-directive-raw-text">{item.text}</div>
           </Collapsible>
         ) : null}
+        <SendWaiting item={item} ctx={ctx} />
         <SendFailed item={item} ctx={ctx} />
       </div>
     );
@@ -336,11 +373,12 @@ export function DefaultUserMessage({ item, ctx }: ItemProps<UserMessageItem>): R
     return (
       <div
         className={`guuey-chat-action-turn guuey-chat-user-context-only guuey-chat-user-${item.state}${
-          item.state === "sending" ? " guuey-chat-action-sending" : ""
+          item.state === "sending" || item.state === "waiting" ? " guuey-chat-action-sending" : ""
         }`}
         part={messagePart("user")}
       >
         <p className="guuey-chat-directive-label guuey-chat-context-only-label">{ctx.strings.contextOnlyTurn}</p>
+        <SendWaiting item={item} ctx={ctx} />
         <SendFailed item={item} ctx={ctx} />
       </div>
     );
@@ -349,6 +387,7 @@ export function DefaultUserMessage({ item, ctx }: ItemProps<UserMessageItem>): R
     <div className={`guuey-chat-user guuey-chat-user-${item.state}`} part={messagePart("user")}>
       {/* User text is QUOTED, never rendered — whitespace preserved. */}
       <div className="guuey-chat-user-bubble">{item.text}</div>
+      <SendWaiting item={item} ctx={ctx} />
       <SendFailed item={item} ctx={ctx} />
     </div>
   );

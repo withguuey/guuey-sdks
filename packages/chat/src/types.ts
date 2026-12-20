@@ -26,6 +26,7 @@ import type {
   HistoryToolCall,
   HistoryToolResult,
   InputKind,
+  SendState,
 } from "@guuey/agent-client";
 import type {
   TapLabels,
@@ -265,7 +266,7 @@ export interface TranscriptInputs {
    */
   historyTruncated?: boolean;
   /** R0: optimistic-send lifecycle, keyed by clientMessageId; absent = settled. */
-  sendStates?: Readonly<Record<string, "sending" | "failed">>;
+  sendStates?: Readonly<Record<string, SendState>>;
   /**
    * Card taps not yet sent as a turn (guuey#2031), in tap order — renderer-
    * supplied state like `sendStates` (the tap ledger's `pendingTaps`). Each
@@ -327,7 +328,8 @@ interface BaseItem {
 export interface UserMessageItem extends BaseItem {
   kind: "user";
   text: string;
-  state: "sending" | "sent" | "failed";
+  /** `waiting`: sent while the agent was answering, and waiting for its turn (the per-thread queue). */
+  state: "sending" | "waiting" | "sent" | "failed";
   /**
    * The failed-state affordance (policy-gated). Offered when trying the same
    * send again can work: a transient or code-less refusal. A refusal the same
@@ -355,7 +357,8 @@ export interface UserMessageItem extends BaseItem {
    * guuey#2608: the failed send's own id (its `clientMessageId`), present only
    * on a `failed` row whose message carried one. A host's Retry names it as
    * `useAgentInvoke`'s `send(…, { replaces })`, so the re-send takes this
-   * row's place instead of drawing beside it.
+   * row's place instead of drawing beside it. On a `waiting` row too: the id
+   * its Edit and Remove name (`useAgentInvoke`'s `cancelWaiting`).
    */
   clientMessageId?: string;
   /**

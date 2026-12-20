@@ -153,8 +153,28 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.guuey-chat-user-sending .guuey-chat-user-bubble {
+.guuey-chat-user-sending .guuey-chat-user-bubble,
+.guuey-chat-user-waiting .guuey-chat-user-bubble {
   opacity: 0.6;
+}
+/* The per-thread queue: a message waiting for its turn keeps the in-flight dim, with a quiet muted line under it
+   and two plain text controls (Edit, Remove); no tone, nothing is wrong. */
+.guuey-chat-send-waiting {
+  margin: 4px 0 0;
+  font-size: 0.85em;
+  color: var(--guuey-chat-ink-muted, var(--_guuey-chat-ink-muted));
+  text-align: end;
+}
+.guuey-chat-waiting-edit,
+.guuey-chat-waiting-remove {
+  margin-inline-start: 8px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--guuey-chat-ink, var(--_guuey-chat-ink));
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
 }
 /* In flight is dimmed; not sent is hollow: surface fill, 1px muted-ink border, ink words, full opacity.
    The bubble holds the reader's own words, so it is calm in both tones; the tone lives on the line under it. */
@@ -442,6 +462,8 @@
 .guuey-chat-show-earlier:focus-visible,
 .guuey-chat-copy:focus-visible,
 .guuey-chat-retry:focus-visible,
+.guuey-chat-waiting-edit:focus-visible,
+.guuey-chat-waiting-remove:focus-visible,
 .guuey-chat-header-close:focus-visible,
 .guuey-chat-code-copy:focus-visible,
 .guuey-chat-data-more:focus-visible,

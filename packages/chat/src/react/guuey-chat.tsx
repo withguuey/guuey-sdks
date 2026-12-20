@@ -19,9 +19,12 @@
  * - idle (`status === "ready"`) → input enabled; **Send** enabled iff the
  *   input has non-whitespace text.
  * - in flight (any other status, cold-start waits included — R12's status
- *   line owns the WHY) → input stays enabled (type the next message while
- *   the agent works), Send is replaced by **Stop**, which aborts the turn
- *   (partial text kept, "Stopped." marked — the hook's contract).
+ *   line owns the WHY) → input stays enabled and **Send** stays (the
+ *   per-thread queue: a message sent now waits under its bubble, "Waiting to
+ *   send", with Edit and Remove, and is answered once the reply ends), and
+ *   **Stop** appears beside it. Stop ends the turn (partial text kept,
+ *   "Stopped." marked — the hook's contract) and puts the words of every
+ *   waiting message back in the field.
  * - Enter sends; Shift+Enter inserts a newline; an IME-composing Enter
  *   never sends (the candidate commit is not a submit).
  * - `plan.authRequired !== null` (guuey#605 — an `authMode:'upfront'` OAuth
@@ -1069,7 +1072,8 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
   // conversation. Every send path reads this one gate (the textarea, Send,
   // dictation, and an A2UI action's press, guuey#2384).
   const composerClosed = !available || authRequired !== null || threadClosed;
-  const canSend = !composerClosed && (!busy || waitingOnUser) && (input.trim() !== "" || pendingParts.length > 0);
+  // The per-thread queue: a send while the agent answers goes at once and waits for its turn.
+  const canSend = !composerClosed && (input.trim() !== "" || pendingParts.length > 0);
 
   // ── Dictation (guuey#2446) ───────────────────────────────────────────
   // The engine exists only when voice is on, so an off chat reads no speech
@@ -1603,13 +1607,10 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
         : pending.every((p) => p.kind === "image")
           ? policy.strings.attachmentsOnlyInput
           : policy.strings.filesOnlyInput;
-    // An Enter while the agent streams sends nothing, so it leaves a live
-    // dictation alone too.
-    if (busy && !waitingOnUser) return;
     // guuey#2446: a send ends a dictation FIRST, so no late result lands in
     // the cleared field; what goes out is exactly what the field shows.
     abortSpeech();
-    if (busy) {
+    if (busy && waitingOnUser) {
       // guuey#1038: a reply during a listen ENDS the listen (abort = the
       // cancel ggui's handler honours) and goes out as the next turn once
       // the hook is ready again — one gesture, no manual Stop.
@@ -1741,6 +1742,35 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
     echoRef.current.reset();
   }, [invoke, setPendingParts, abortSpeech]);
 
+  /** Words taken back from waiting messages go into the field, before any draft already there. */
+  const takeBack = useCallback(
+    (texts: readonly string[]): void => {
+      if (texts.length === 0) return;
+      abortSpeech();
+      setInput((prev) => [...texts, ...(prev.trim() !== "" ? [prev] : [])].join("\n\n"));
+      inputRef.current?.focus();
+    },
+    [abortSpeech],
+  );
+  /** Stop: the running turn ends; every waiting message comes back to the field. */
+  const stop = useCallback((): void => {
+    takeBack(invoke.abort().map((w) => w.text));
+  }, [invoke, takeBack]);
+  const handleEditWaiting = useCallback(
+    (item: UserMessageItem): void => {
+      if (item.clientMessageId === undefined) return;
+      const back = invoke.cancelWaiting(item.clientMessageId);
+      if (back !== null) takeBack([back.text]);
+    },
+    [invoke, takeBack],
+  );
+  const handleRemoveWaiting = useCallback(
+    (item: UserMessageItem): void => {
+      if (item.clientMessageId !== undefined) invoke.cancelWaiting(item.clientMessageId);
+    },
+    [invoke],
+  );
+
   const handleRetry = useCallback(
     (item: UserMessageItem) => {
       // The kit's retry rule (`retryInPlaceArgs`): the turn goes again as it
@@ -1840,6 +1870,8 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
         {...(components !== undefined ? { components } : {})}
         onToggle={toggle}
         onRetry={handleRetry}
+        onEditWaiting={handleEditWaiting}
+        onRemoveWaiting={handleRemoveWaiting}
         onPromptAction={handlePromptAction}
         {...(onErrorAction !== undefined ? { onErrorAction } : {})}
         resolvedMounts={resolvedMounts}
@@ -2070,15 +2102,11 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
           }
         />
         {busy && !waitingOnUser ? (
-          <button
-            type="button"
-            className="guuey-chat-composer-stop"
-            part={PARTS.composerStop}
-            onClick={() => invoke.abort()}
-          >
+          <button type="button" className="guuey-chat-composer-stop" part={PARTS.composerStop} onClick={stop}>
             {strings.stop}
           </button>
-        ) : (
+        ) : null}
+        {busy && !waitingOnUser && !canSend ? null : (
           <button type="submit" className="guuey-chat-composer-send" part={PARTS.composerSend} disabled={!canSend}>
             {strings.send}
           </button>
