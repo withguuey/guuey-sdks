@@ -359,6 +359,22 @@ function listeningAdapters() {
 }
 
 describe("<GuueyChat> composer during a ggui_consume listen (guuey#1038)", () => {
+  it("a handle send during a listen returns false and never ends the listen (only the person's reply does)", async () => {
+    const { adapters, calls } = listeningAdapters();
+    const { handle } = renderWithHandle(adapters);
+    await waitFor(() => expect(handle.send("render a card")).toBe(true));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    const input = screen.getByRole("textbox");
+    await waitFor(() =>
+      expect(input.getAttribute("placeholder")).toBe("The card is waiting for you — use it, or just reply."),
+    );
+    act(() => {
+      expect(handle.send("from the host")).toBe(false);
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.signal.aborted).toBe(false);
+  });
+
   it("keeps Send ENABLED while the agent listens on a card, and a reply aborts the listen then sends — one gesture, no manual Stop", async () => {
     const { adapters, calls } = listeningAdapters();
     renderChat(adapters);
@@ -449,7 +465,7 @@ describe("<GuueyChat> imperative seam (guuey#210)", () => {
     await waitFor(() => expect(screen.getByText("Hello.")).toBeTruthy());
   });
 
-  it("send returns false and no-ops while a turn is in flight, then works after Stop", async () => {
+  it("send while a turn is in flight goes at once, as Send does (the per-thread queue), and never cuts the running turn", async () => {
     const { adapters, calls } = scriptedAdapters({ holdOpen: true });
     const { handle } = renderWithHandle(adapters);
 
@@ -460,14 +476,16 @@ describe("<GuueyChat> imperative seam (guuey#210)", () => {
     await waitFor(() => expect(handle.send("first")).toBe(true));
     await screen.findByRole("button", { name: "Stop" });
     act(() => {
-      expect(handle.send("while busy")).toBe(false);
+      expect(handle.send("while busy")).toBe(true);
     });
-    expect(calls).toHaveLength(1);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(JSON.stringify(calls[1]?.body)).toContain("while busy");
+    expect(calls[0]?.signal.aborted).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await screen.findByRole("button", { name: "Send" });
     await waitFor(() => expect(handle.send("after stop")).toBe(true));
-    await waitFor(() => expect(calls).toHaveLength(2));
+    await waitFor(() => expect(calls).toHaveLength(3));
   });
 
   it("send returns false for blank text, and always when the endpoint is null", () => {

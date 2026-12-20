@@ -226,14 +226,16 @@ export interface GuueyChatHandle {
   /**
    * Send `text` through the composer's gate: returns `false` and does
    * nothing when the composer is closed (chat is unavailable, a connect card
-   * holds it, or the conversation has ended), a turn is in flight, or the
-   * text is blank — it NEVER bypasses the composer's rules. The typed draft is left untouched (a programmatic
+   * holds it, or the conversation has ended), the agent is listening for the
+   * person (a handle send never ends a listen), or the text is blank — it
+   * NEVER bypasses the composer's rules. While a reply runs it sends at once,
+   * as Send does: the message waits for its turn (the per-thread queue). The typed draft is left untouched (a programmatic
    * send must not eat a half-typed message). Failures surface the same
    * way a composer send's do (the hook's `error` / R0 failed-send).
    *
    * guuey#2549: with `opts.inputKind` and blank `text`, it sends a turn
    * WITHOUT words (its content rides on the page context): only the
-   * availability and in-flight gates apply, and the agent's runtime judges
+   * availability and listen gates apply, and the agent's runtime judges
    * the turn (a refusal draws as that turn's failed state). Beside non-blank
    * text the kind is ignored.
    */
@@ -1121,9 +1123,9 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
   // commit (a layout effect), not after it: a loaded page can split a commit
   // from its passive effects across tasks, and a tap on the composer that
   // already shows closed must not read the gate from before it closed.
-  const liveRef = useRef({ busy, composerClosed, invoke, onReady });
+  const liveRef = useRef({ busy, waitingOnUser, composerClosed, invoke, onReady });
   useLayoutEffect(() => {
-    liveRef.current = { busy, composerClosed, invoke, onReady };
+    liveRef.current = { busy, waitingOnUser, composerClosed, invoke, onReady };
   });
 
   // The DEFAULT ACTION RELAY (guuey#335 — the Confirm bug):
@@ -1282,6 +1284,8 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
       console.warn(DOORBELL_DROPPED);
       return Promise.resolve({ delivered: false, reason: DOORBELL_CHAT_CLOSED });
     }
+    // A card's message waits HERE while a turn runs, not in the server's queue: its tap echo and delivery answer
+    // are this ledger's, settled when the next idle drains it (the composer's queue rule is for typed sends).
     if (live.busy) {
       return new Promise<UserMessageDelivery>((resolve) => {
         const same = pendingDoorbellsRef.current.find((entry) => entry.text === text);
@@ -1479,8 +1483,11 @@ export const GuueyChat = forwardRef<GuueyChatHandle, GuueyChatProps>(function Gu
         const trimmed = text.trim();
         // guuey#2549: a turn without words; the agent's runtime judges it.
         const inputKind = trimmed === "" ? opts?.inputKind : undefined;
-        // The composer's one refusal, and a live turn (a handle send never ends a listen) — never a bypass.
-        if (live.composerClosed || live.busy || (trimmed === "" && inputKind === undefined)) return false;
+        // The composer's one refusal, and a listen (a handle send never ends one) — never a bypass. A reply that is
+        // still running does not refuse it: like the composer's Send, it goes at once and waits its turn.
+        if (live.composerClosed || (live.busy && live.waitingOnUser) || (trimmed === "" && inputKind === undefined)) {
+          return false;
+        }
         analytics.messageSent();
         void live.invoke.send(trimmed, inputKind !== undefined ? { inputKind } : undefined).catch(() => {
           // Same contract as submit: the hook owns failure surfacing.
