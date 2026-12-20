@@ -110,13 +110,15 @@ describe("useAgentInvoke — a refused send never reads as sent under the id its
     unmount();
   });
 
-  it("a send refused because a turn is in flight: the host-minted id reads failed", async () => {
+  it("a send while a turn is in flight goes at once under the host-minted id (the per-thread queue), never read as failed", async () => {
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
+    const bodies: unknown[] = [];
     const adapters: AgentInvokeAdapters = {
       storage: { load: () => null, save: () => {} },
       generateId: () => "cmid-first",
-      transport: async function* (): AsyncGenerator<string> {
+      transport: async function* (req: InvokeRequest): AsyncGenerator<string> {
+        bodies.push(req.body);
         await held;
         yield 'event: session\ndata: {"threadId":"t-1"}\n\n';
         yield 'event: done\ndata: {"stopReason":"end_turn"}\n\n';
@@ -124,18 +126,23 @@ describe("useAgentInvoke — a refused send never reads as sent under the id its
     };
     const { result, unmount } = hook(adapters);
     let first: Promise<void> | undefined;
+    let second: Promise<void> | undefined;
     act(() => {
       first = result.current.send("first");
     });
     await waitFor(() => expect(result.current.status).not.toBe("ready"));
-    await act(async () => {
-      await result.current.send(DIRECTIVE, { clientMessageId: "tap-busy" });
+    act(() => {
+      second = result.current.send(DIRECTIVE, { clientMessageId: "tap-busy" });
     });
-    expect(result.current.sendStates["tap-busy"]).toBe("failed");
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(result.current.sendStates["tap-busy"]).toBe("sending");
+    expect(bodies[1]).toMatchObject({ turnId: "tap-busy" });
     await act(async () => {
       release();
       await first;
+      await second;
     });
+    expect(result.current.sendStates).toEqual({});
     unmount();
   });
 

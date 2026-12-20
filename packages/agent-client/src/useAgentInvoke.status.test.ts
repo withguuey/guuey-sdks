@@ -135,28 +135,34 @@ describe("useAgentInvoke status lifecycle", () => {
     unmount();
   });
 
-  it("blocks a second send while a turn is in flight", async () => {
+  it("a second send while a turn is in flight goes at once and waits its turn (the per-thread queue)", async () => {
     const { adapters, feed } = gatedAdapters();
     const { result, unmount } = renderHook(() =>
       useAgentInvoke({ endpointUrl: "https://pod.example.com", appId: APP_ID, adapters }),
     );
     let sendDone: Promise<void>;
+    let secondDone: Promise<void>;
     await act(async () => {
       sendDone = result.current.send("first");
       await Promise.resolve();
     });
     await act(async () => {
-      await result.current.send("second"); // no-op: status !== 'ready'
+      secondDone = result.current.send("second", { clientMessageId: "cmid-second" });
+      await Promise.resolve();
     });
-    // Only the first turn's user message (+ its placeholder) exists — carrying
-    // the turn's clientMessageId (the R0 send-lifecycle join, guuey#135 3b).
-    expect(result.current.messages.filter((m) => m.role === "user")).toEqual([
+    // Both user rows, each carrying its clientMessageId (the R0 send-lifecycle join, guuey#135 3b); only the first
+    // has its reply row yet: the second gets one at its own session frame.
+    expect(result.current.messages).toEqual([
       // guuey#1333: the live interleave key — 0 agent turns had arrived.
       { role: "user", text: "first", clientMessageId: "cmid-status", precedingTurnCount: 0 },
+      { role: "assistant", text: "" },
+      { role: "user", text: "second", clientMessageId: "cmid-second", precedingTurnCount: 0 },
     ]);
+    expect(result.current.sendStates).toEqual({ "cmid-status": "sending", "cmid-second": "sending" });
     await feed(null);
     await act(async () => {
       await sendDone!;
+      await secondDone!;
     });
     unmount();
   });

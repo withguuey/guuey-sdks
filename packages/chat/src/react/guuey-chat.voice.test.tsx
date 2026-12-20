@@ -301,7 +301,7 @@ describe("<GuueyChat voice> (guuey#2446)", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("Enter while the agent is streaming sends nothing and leaves the dictation alive", async () => {
+  it("Enter while the agent is streaming sends the field's text at once (the per-thread queue), ending the dictation first", async () => {
     installSpeech();
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {
@@ -329,11 +329,12 @@ describe("<GuueyChat voice> (guuey#2446)", () => {
     fireEvent.click(mic());
     rec(0).say(["while it works"]);
     fireEvent.keyDown(field(), { key: "Enter" });
-    expect(rec(0).calls).toEqual(["start"]);
-    expect(mic().getAttribute("aria-pressed")).toBe("true");
+    // A send ends a dictation first, so no late result lands in the cleared field; what goes out is what it showed.
+    expect(rec(0).calls).toEqual(["start", "abort"]);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]?.body).toMatchObject({ messages: [{ content: [{ type: "text", text: "while it works" }] }] });
     rec(0).say(["while it works", "and more"]);
-    expect(field().value).toBe("while it works and more");
-    expect(calls).toHaveLength(1);
+    expect(field().value).toBe("");
     await act(async () => {
       release();
       await held;
