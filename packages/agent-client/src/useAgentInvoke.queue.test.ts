@@ -1,0 +1,403 @@
+// @vitest-environment jsdom
+/**
+ * The per-thread queue on the invoke stream (wire paper v3), the client side: a send while a reply runs goes at once,
+ * and each ending reads right: a waiting message ("waiting" from `queued`), one answered with others (`done` with
+ * `merged`: sent, no empty reply row, no reload), one that did not run (E4/E6: failed, Retry), Stop (the running turn
+ * keeps its text, each waiting message comes back to the composer), Cancel on one waiting message, a full queue (not
+ * retried, its own code) and a server without the queue (busy: the message waits here and goes after the reply).
+ *
+ * The server is a stub driven frame by frame, one channel per request, with the frames the paper names.
+ */
+import { describe, expect, it } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { NOT_RUN_MESSAGE, useAgentInvoke } from "./useAgentInvoke.js";
+import { AGENT_ERROR_CODES, CLIENT_ERROR_CODES } from "./error-codes.js";
+import { AgentResponseError, QUEUE_FULL_REASON } from "./errors.js";
+import type {
+  AgentInvokeAdapters,
+  AgentInvokeHistoryAdapter,
+  AgentMessage,
+  HistoryLoadResult,
+  InvokeRequest,
+  UseAgentInvokeOptions,
+} from "./types.js";
+
+function sse(event: string, data: unknown): string {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+const PING = ": ping\n\n";
+
+/** One request on the stub server: the test pushes its frames, ends it, or refuses it before the head. */
+interface Channel {
+  readonly body: unknown;
+  readonly signal: AbortSignal;
+  push(chunk: string): void;
+  end(): void;
+  refuse(err: unknown): void;
+}
+
+type Item = { kind: "chunk"; chunk: string } | { kind: "end" } | { kind: "refuse"; err: unknown };
+
+function stubServer(opts: { stored?: string; history?: AgentInvokeHistoryAdapter } = {}) {
+  const calls: Channel[] = [];
+  let n = 0;
+  const adapters: AgentInvokeAdapters = {
+    storage: { load: () => opts.stored ?? null, save: () => {} },
+    generateId: () => `cmid-${++n}`,
+    ...(opts.history !== undefined ? { history: opts.history } : {}),
+    transport: async function* (req: InvokeRequest): AsyncGenerator<string> {
+      const items: Item[] = [];
+      let wake: (() => void) | null = null;
+      const put = (item: Item): void => {
+        items.push(item);
+        wake?.();
+      };
+      calls.push({
+        body: req.body,
+        signal: req.signal,
+        push: (chunk) => put({ kind: "chunk", chunk }),
+        end: () => put({ kind: "end" }),
+        refuse: (err) => put({ kind: "refuse", err }),
+      });
+      for (;;) {
+        if (req.signal.aborted) return;
+        const item = items.shift();
+        if (item === undefined) {
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+            req.signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          wake = null;
+          continue;
+        }
+        if (item.kind === "end") return;
+        if (item.kind === "refuse") throw item.err;
+        yield item.chunk;
+      }
+    },
+  };
+  return { adapters, calls };
+}
+
+function hook(adapters: AgentInvokeAdapters, extra: Partial<UseAgentInvokeOptions> = {}) {
+  return renderHook(() =>
+    useAgentInvoke({
+      endpointUrl: "https://pod.example.com",
+      appId: "app-queue",
+      adapters,
+      stallRecovery: false,
+      ...extra,
+    }),
+  );
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+/** Push frames on a channel and let the hook draw them. */
+async function frames(channel: Channel | undefined, ...chunks: string[]): Promise<void> {
+  if (channel === undefined) throw new Error("no such request");
+  await act(async () => {
+    for (const chunk of chunks) channel.push(chunk);
+    await settle();
+  });
+}
+
+async function close(channel: Channel | undefined): Promise<void> {
+  if (channel === undefined) throw new Error("no such request");
+  await act(async () => {
+    channel.end();
+    await settle();
+  });
+}
+
+/** Start a send without waiting for its stream to end. */
+async function sendNow(send: () => Promise<void>): Promise<void> {
+  await act(async () => {
+    void send();
+    await settle();
+  });
+}
+
+const SESSION = sse("session", { threadId: "t-1" });
+const DONE = sse("done", { stopReason: "end_turn", threadId: "t-1" });
+const text = (delta: string): string => sse("message", { type: "text.delta", delta });
+const merged = (into: string, seq: number): string =>
+  sse("done", { stopReason: "end_turn", threadId: "t-1", merged: { into, seq } });
+
+function emptyReplies(rows: readonly AgentMessage[]): number {
+  return rows.filter((m) => m.role === "assistant" && m.text === "").length;
+}
+
+function shape(rows: readonly AgentMessage[]): string[] {
+  return rows.map((m) => `${m.role}:${m.text}`);
+}
+
+describe("useAgentInvoke: the per-thread queue (wire v3), client side", () => {
+  it("a send while a reply runs goes at once, waits from `queued`, and draws its reply after its own row", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
+    await sendNow(() => result.current.send("first"));
+    await frames(calls[0], SESSION, text("One"));
+    expect(result.current.status).toBe("responding");
+
+    await sendNow(() => result.current.send("second"));
+    expect(calls).toHaveLength(2);
+    // No reply row before its turn starts; the running turn keeps its status.
+    expect(shape(result.current.messages)).toEqual(["user:first", "assistant:One", "user:second"]);
+    expect(result.current.sendStates).toEqual({ "cmid-2": "sending" });
+    await frames(calls[1], sse("queued", { position: 1 }), PING);
+    expect(result.current.sendStates).toEqual({ "cmid-2": "waiting" });
+    expect(result.current.status).toBe("responding");
+
+    await frames(calls[0], text(" done."), DONE);
+    await close(calls[0]);
+    expect(result.current.status).toBe("ready");
+    expect(result.current.sendStates).toEqual({ "cmid-2": "waiting" });
+
+    await frames(calls[1], sse("session", { threadId: "t-1", members: ["cmid-2"] }));
+    expect(result.current.sendStates).toEqual({});
+    expect(result.current.status).toBe("thinking");
+    await frames(calls[1], text("Two."), DONE);
+    await close(calls[1]);
+    expect(shape(result.current.messages)).toEqual(["user:first", "assistant:One done.", "user:second", "assistant:Two."]);
+    expect(result.current.status).toBe("ready");
+    unmount();
+  });
+
+  it("`done` with `merged` into this hook's own later message is sent: no empty reply row, one answer after the batch", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
+    await sendNow(() => result.current.send("first"));
+    await frames(calls[0], SESSION, text("One."));
+    await sendNow(() => result.current.send("second"));
+    await sendNow(() => result.current.send("third"));
+    await frames(calls[1], sse("queued", { position: 1 }));
+    await frames(calls[2], sse("queued", { position: 2 }));
+    await frames(calls[0], DONE);
+    await close(calls[0]);
+
+    // The flush: the carrier (the latest arrival) runs, the earlier waiting message is merged into it.
+    await frames(calls[2], sse("session", { threadId: "t-1", members: ["cmid-2", "cmid-3"] }));
+    await frames(calls[1], merged("cmid-3", 3));
+    await close(calls[1]);
+    expect(result.current.sendStates).toEqual({});
+    await frames(calls[2], text("Both."), DONE);
+    await close(calls[2]);
+    expect(shape(result.current.messages)).toEqual([
+      "user:first",
+      "assistant:One.",
+      "user:second",
+      "user:third",
+      "assistant:Both.",
+    ]);
+    expect(emptyReplies(result.current.messages)).toBe(0);
+    expect(result.current.status).toBe("ready");
+    unmount();
+  });
+
+  it("a message sent alone, queued behind another device and merged there, reads sent at once and adopts the answer", async () => {
+    let loads = 0;
+    const history: AgentInvokeHistoryAdapter = {
+      load: async (): Promise<HistoryLoadResult> => {
+        loads += 1;
+        // The mount's read holds nothing yet; later reads hold the batch, answered on the other device's message.
+        if (loads === 1) return { messages: [] };
+        return {
+          messages: [
+            { role: "user", text: "from here", clientMessageId: "cmid-1" },
+            { role: "user", text: "from my phone", clientMessageId: "phone-1" },
+            { role: "assistant", text: "Answer to both." },
+          ],
+        };
+      },
+    };
+    const { adapters, calls } = stubServer({ stored: "t-1", history });
+    const { result, unmount } = hook(adapters, { stallRecovery: { windowMs: 40, probeAttempts: 3 } });
+    await act(async () => {
+      await settle();
+    });
+    await sendNow(() => result.current.send("from here"));
+    await frames(calls[0], sse("queued", { position: 1 }));
+    expect(result.current.sendStates).toEqual({ "cmid-1": "waiting" });
+    expect(result.current.status).toBe("connecting");
+
+    await frames(calls[0], merged("phone-1", 7));
+    await close(calls[0]);
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 200));
+      await settle();
+    });
+    // The old client's face (stuck "sending", an empty reply row until reload) is gone.
+    expect(result.current.sendStates).toEqual({});
+    expect(emptyReplies(result.current.messages)).toBe(0);
+    expect(result.current.status).toBe("ready");
+    expect(shape(result.current.messages)).toEqual(["user:from here", "user:from my phone", "assistant:Answer to both."]);
+    expect(result.current.adopted).toBe(true);
+    unmount();
+  });
+
+  it("E4: a waiting message the server did not run fails with the server's words, and Retry can send it again", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
+    await sendNow(() => result.current.send("hello"));
+    await frames(
+      calls[0],
+      sse("queued", { position: 1 }),
+      sse("error", { message: "There was no room to run this message.", code: "EXECUTION_UNPLACED" }),
+      DONE,
+    );
+    await close(calls[0]);
+    expect(result.current.sendStates).toEqual({ "cmid-1": "failed" });
+    expect(result.current.error).toBe("There was no room to run this message.");
+    expect(result.current.errorCode).toBe("EXECUTION_UNPLACED");
+    unmount();
+  });
+
+  it("E4 without words, and E6 (the stream ends after `queued`): failed, NOT_RUN", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
+    await sendNow(() => result.current.send("one"));
+    await frames(calls[0], sse("queued", { position: 1 }), DONE);
+    await close(calls[0]);
+    expect(result.current.sendStates).toEqual({ "cmid-1": "failed" });
+    expect(result.current.errorCode).toBe(CLIENT_ERROR_CODES.NOT_RUN);
+    expect(result.current.error).toBe(NOT_RUN_MESSAGE);
+
+    await sendNow(() => result.current.send("two"));
+    await frames(calls[1], sse("queued", { position: 1 }), PING);
+    await close(calls[1]);
+    expect(result.current.sendStates).toEqual({ "cmid-1": "failed", "cmid-2": "failed" });
+    expect(result.current.errorCode).toBe(CLIENT_ERROR_CODES.NOT_RUN);
+    unmount();
+  });
+
+  it("Stop: the running turn keeps its text; every waiting message leaves and comes back for the composer", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
+    await sendNow(() => result.current.send("first"));
+    await frames(calls[0], SESSION, text("Partial"));
+    await sendNow(() => result.current.send("second"));
+    await frames(calls[1], sse("queued", { position: 1 }));
+    // Not yet heard `queued`: still behind the running reply, so it comes back too.
+    await sendNow(() => result.current.send("third"));
+
+    let withdrawn: unknown;
+    await act(async () => {
+      withdrawn = result.current.abort();
+      await settle();
+    });
+    expect(withdrawn).toEqual([
+      { clientMessageId: "cmid-2", text: "second" },
+      { clientMessageId: "cmid-3", text: "third" },
+    ]);
+    expect(calls.every((c) => c.signal.aborted)).toBe(true);
+    expect(shape(result.current.messages)).toEqual(["user:first", "assistant:Partial"]);
+    expect(result.current.sendStates).toEqual({});
+    expect(result.current.aborted).toBe(true);
+    expect(result.current.status).toBe("ready");
+    unmount();
+  });
+
+  it("Cancel takes back one waiting message; a running or merged one is locked", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
+    await sendNow(() => result.current.send("first"));
+    await frames(calls[0], SESSION, text("One"));
+    await sendNow(() => result.current.send("second"));
+    await sendNow(() => result.current.send("third"));
+    await frames(calls[1], sse("queued", { position: 1 }));
+    await frames(calls[2], sse("queued", { position: 2 }));
+
+    let taken: unknown;
+    await act(async () => {
+      taken = result.current.cancelWaiting("cmid-2");
+      await settle();
+    });
+    expect(taken).toEqual({ clientMessageId: "cmid-2", text: "second" });
+    expect(calls[1]?.signal.aborted).toBe(true);
+    expect(calls[2]?.signal.aborted).toBe(false);
+    expect(shape(result.current.messages)).toEqual(["user:first", "assistant:One", "user:third"]);
+    expect(result.current.sendStates).toEqual({ "cmid-3": "waiting" });
+    // The running turn is not a waiting message.
+    expect(result.current.cancelWaiting("cmid-1")).toBeNull();
+    expect(result.current.status).toBe("responding");
+
+    // Once merged (or started), the message is locked.
+    await frames(calls[2], merged("other-1", 9));
+    expect(result.current.cancelWaiting("cmid-3")).toBeNull();
+    await act(async () => {
+      result.current.abort();
+      await settle();
+    });
+    unmount();
+  });
+
+  it("a full queue is refused before anything is stored: failed, QUEUE_FULL, and the waiting ones stay", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
+    await sendNow(() => result.current.send("first"));
+    await frames(calls[0], SESSION, text("One"));
+    await sendNow(() => result.current.send("second"));
+    await act(async () => {
+      calls[1]?.refuse(
+        new AgentResponseError(
+          "Not sent.",
+          409,
+          AGENT_ERROR_CODES.SESSION_BUSY,
+          5,
+          false,
+          false,
+          QUEUE_FULL_REASON,
+        ),
+      );
+      await settle();
+    });
+    expect(calls).toHaveLength(2);
+    expect(result.current.sendStates).toEqual({ "cmid-2": "failed" });
+    expect(result.current.errorCode).toBe(CLIENT_ERROR_CODES.QUEUE_FULL);
+    expect(result.current.status).toBe("responding");
+    await frames(calls[0], DONE);
+    await close(calls[0]);
+    unmount();
+  });
+
+  it("N-1: a server without the queue refuses a message sent behind a reply as busy; it waits here and goes after", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
+    await sendNow(() => result.current.send("first"));
+    await frames(calls[0], SESSION, text("One."));
+    await sendNow(() => result.current.send("second"));
+    await act(async () => {
+      calls[1]?.refuse(new AgentResponseError("busy", 409, AGENT_ERROR_CODES.SESSION_BUSY, 5));
+      await settle();
+    });
+    expect(result.current.sendStates).toEqual({ "cmid-2": "waiting" });
+    expect(calls).toHaveLength(2);
+
+    await frames(calls[0], DONE);
+    await close(calls[0]);
+    // Sent once more, under the same key, only now.
+    expect(calls).toHaveLength(3);
+    expect(JSON.stringify(calls[2]?.body)).toBe(JSON.stringify(calls[1]?.body));
+    expect(result.current.sendStates).toEqual({ "cmid-2": "sending" });
+    await frames(calls[2], SESSION, text("Two."), DONE);
+    await close(calls[2]);
+    expect(shape(result.current.messages)).toEqual(["user:first", "assistant:One.", "user:second", "assistant:Two."]);
+    expect(result.current.sendStates).toEqual({});
+    unmount();
+  });
+
+  it("a send while nothing else is open draws as before: its reply row at once, the status from `connecting`", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
+    await sendNow(() => result.current.send("hello"));
+    expect(shape(result.current.messages)).toEqual(["user:hello", "assistant:"]);
+    expect(result.current.status).toBe("connecting");
+    await frames(calls[0], SESSION, text("Hi."), DONE);
+    await close(calls[0]);
+    expect(shape(result.current.messages)).toEqual(["user:hello", "assistant:Hi."]);
+    unmount();
+  });
+});

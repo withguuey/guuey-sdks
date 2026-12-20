@@ -13,8 +13,10 @@ import {
   WakeTimedOutError,
   agentResponseErrorFrom,
   hasWakingMarker,
+  isQueueFullRefusal,
   isWakingRefusal,
   parseRetryAfterSeconds,
+  QUEUE_FULL_REASON,
 } from "./errors.js";
 import { AGENT_ERROR_CODES } from "./error-codes.js";
 
@@ -104,6 +106,28 @@ describe("agentResponseErrorFrom — the one Response → error builder", () => 
     ]) {
       expect((await agentResponseErrorFrom(new Response(body, { status: 503 }))).resendSafe, body).toBe(false);
     }
+  });
+
+  it("reads the body's string `reason`; a full queue is SESSION_BUSY with reason queue_full, and nothing else is", async () => {
+    const full = await agentResponseErrorFrom(
+      new Response(JSON.stringify({ code: "SESSION_BUSY", message: "Not sent.", reason: QUEUE_FULL_REASON }), {
+        status: 409,
+        headers: { "Retry-After": "5" },
+      }),
+    );
+    expect(full.reason).toBe("queue_full");
+    expect(isQueueFullRefusal(full)).toBe(true);
+    for (const body of [
+      '{"code":"SESSION_BUSY","message":"m"}',
+      '{"code":"SESSION_BUSY","message":"m","reason":""}',
+      '{"code":"SESSION_BUSY","message":"m","reason":7}',
+      '{"code":"POD_SATURATED","message":"m","reason":"queue_full"}',
+      "not json",
+    ]) {
+      const err = await agentResponseErrorFrom(new Response(body, { status: 409 }));
+      expect(isQueueFullRefusal(err), body).toBe(false);
+    }
+    expect(isQueueFullRefusal(new Error("queue_full"))).toBe(false);
   });
 
   it("an unknown extra key in the refusal body is never fatal: the known fields still read (N-1)", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { withColdStartRetry, withSaturationRetry } from "./saturation-retry.js";
-import { AgentResponseError } from "./errors.js";
+import { AgentResponseError, QUEUE_FULL_REASON } from "./errors.js";
 import { AGENT_ERROR_CODES } from "./error-codes.js";
 import type { InvokeRequest } from "./types.js";
 
@@ -309,6 +309,20 @@ describe("withSaturationRetry — SESSION_BUSY: one retry after the hinted wait"
     const wrapped = withSaturationRetry(midStream, { sleep: instantSleep });
     await expect(drain(wrapped(REQ))).rejects.toMatchObject({ code: AGENT_ERROR_CODES.SESSION_BUSY });
     expect(calls).toBe(1);
+  });
+
+  it("a full queue (reason queue_full) is never retried: the reader's own earlier messages are what it waits on", async () => {
+    const full = new AgentResponseError("Not sent.", 409, AGENT_ERROR_CODES.SESSION_BUSY, 5, false, false, QUEUE_FULL_REASON);
+    const f = scripted([full]);
+    const sleeps: number[] = [];
+    const wrapped = withSaturationRetry(f.t, {
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+    await expect(drain(wrapped(REQ))).rejects.toBe(full);
+    expect(f.calls()).toBe(1);
+    expect(sleeps).toEqual([]);
   });
 
   it("an abort during the wait surfaces the refusal without a second send", async () => {
