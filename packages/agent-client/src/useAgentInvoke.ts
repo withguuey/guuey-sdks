@@ -32,7 +32,7 @@ import { buildInvokeBodyV2, isRequestShapeRefusal, type InvokeBodyV2 } from "./i
 import { AGENT_CLIENT_VERSION } from "./client-version.js";
 import { countPartKinds, partsAcknowledged } from "./parts-ack.js";
 import { TURN_CONTEXT_UNDELIVERED_NOTICE, turnContextRefusalSentence } from "./turn-context.js";
-import { AgentResponseError, isQueueFullRefusal } from "./errors.js";
+import { AgentResponseError, isQueueFullRefusal, NOT_RUN_MESSAGE } from "./errors.js";
 import { withActivityObserver } from "./transport.js";
 import { AGENT_ERROR_CODES, CLIENT_ERROR_CODES } from "./error-codes.js";
 import { HistoryUnauthorizedError } from "./history.js";
@@ -364,9 +364,6 @@ function hasEarlierOpen(open: ReadonlyMap<string, LiveRequest>, clientMessageId:
 function isBusyBehindRefusal(err: unknown): boolean {
   return err instanceof AgentResponseError && err.code === AGENT_ERROR_CODES.SESSION_BUSY && !isQueueFullRefusal(err);
 }
-
-/** The words of a waiting message that was not run (the queue wire's E4 without words of its own, and E6). */
-export const NOT_RUN_MESSAGE = "This message was not sent: it was waiting for its turn and did not run. Nothing was stored.";
 
 /** Resolve after `ms`, or at once when `signal` aborts (the wait never outlives the turn). */
 function delayUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {

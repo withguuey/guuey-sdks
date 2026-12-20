@@ -61,6 +61,7 @@ export {
   agentResponseErrorFrom,
   isQueueFullRefusal,
   isWakingRefusal,
+  NOT_RUN_MESSAGE,
   parseRetryAfterSeconds,
   QUEUE_FULL_REASON,
   WAKE_TIMED_OUT_MESSAGE,

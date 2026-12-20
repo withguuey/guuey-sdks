@@ -203,6 +203,12 @@ export async function agentResponseErrorFrom(resp: Response): Promise<AgentRespo
  */
 export const QUEUE_FULL_REASON = "queue_full";
 
+/**
+ * The words of a waiting message that was not run (the queue wire's E4 without words of its own, and E6): the reader's
+ * line, so a host that shows source messages shows the same words as `@guuey/chat`'s default for NOT_RUN.
+ */
+export const NOT_RUN_MESSAGE = "Not sent. Try again.";
+
 /** Is this the full-queue refusal ({@link QUEUE_FULL_REASON})? */
 export function isQueueFullRefusal(err: unknown): err is AgentResponseError {
   return err instanceof AgentResponseError && err.code === "SESSION_BUSY" && err.reason === QUEUE_FULL_REASON;
