@@ -57,6 +57,12 @@ export class AgentResponseError extends Error {
      * re-sent on this ground. {@link agentResponseErrorFrom} always sets it.
      */
     readonly resendSafe?: boolean,
+    /**
+     * The refusal body's `reason`, when it carried a string one. A `SESSION_BUSY` with reason
+     * {@link QUEUE_FULL_REASON} is the per-thread queue at its depth: the reader's earlier messages are still waiting,
+     * so no retry after the hint can help, and none is taken. Absent from an older Router's refusals.
+     */
+    readonly reason?: string,
   ) {
     super(message);
     this.name = "AgentResponseError";
@@ -164,8 +170,11 @@ export async function agentResponseErrorFrom(resp: Response): Promise<AgentRespo
   let message = `agent responded ${resp.status}`;
   let code: string | undefined;
   let resendSafe = false;
+  let reason: string | undefined;
   if (body !== null && typeof body === "object") {
     resendSafe = Reflect.get(body, "resendSafe") === true;
+    const bodyReason: unknown = Reflect.get(body, "reason");
+    if (typeof bodyReason === "string" && bodyReason !== "") reason = bodyReason;
     if ("message" in body && typeof body.message === "string" && body.message) {
       message = body.message;
     } else if ("error" in body && typeof body.error === "string" && body.error) {
@@ -184,7 +193,19 @@ export async function agentResponseErrorFrom(resp: Response): Promise<AgentRespo
     parseRetryAfterSeconds(resp.headers.get("Retry-After")),
     hasWakingMarker(resp),
     resendSafe,
+    reason,
   );
+}
+
+/**
+ * The `reason` of a `SESSION_BUSY` refusal when the thread's queue of waiting messages is full (the queue wire, depth
+ * 8). Refused before anything was stored; the SDK does not retry it.
+ */
+export const QUEUE_FULL_REASON = "queue_full";
+
+/** Is this the full-queue refusal ({@link QUEUE_FULL_REASON})? */
+export function isQueueFullRefusal(err: unknown): err is AgentResponseError {
+  return err instanceof AgentResponseError && err.code === "SESSION_BUSY" && err.reason === QUEUE_FULL_REASON;
 }
 
 /**

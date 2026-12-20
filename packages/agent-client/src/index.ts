@@ -59,8 +59,10 @@ export {
 export {
   AgentResponseError,
   agentResponseErrorFrom,
+  isQueueFullRefusal,
   isWakingRefusal,
   parseRetryAfterSeconds,
+  QUEUE_FULL_REASON,
   WAKE_TIMED_OUT_MESSAGE,
   WAKING_HEADER,
   WakeTimedOutError,
@@ -230,4 +232,6 @@ export type {
   SendOptions,
   TurnContextBlock,
   UseAgentInvokeReturn,
+  SendState,
+  WithdrawnSend,
 } from "./types.js";

@@ -286,6 +286,18 @@ export const CLIENT_ERROR_CODES = {
    * have acted on it.
    */
   REQUEST_TIMEOUT: "REQUEST_TIMEOUT",
+  /**
+   * The message was not sent: this conversation already holds its most messages waiting for a reply (the server's
+   * `SESSION_BUSY` refusal with reason `queue_full`). Refused before anything was stored, and not retried; sending
+   * again once a reply arrives works. `error` keeps the server's own message.
+   */
+  QUEUE_FULL: "QUEUE_FULL",
+  /**
+   * A message that was waiting for its turn was not run (the queue wire's E4 and E6): the server said so before the
+   * turn started, or the connection ended while it waited. Nothing was stored; Retry sends it again under the same
+   * key. `error` keeps the server's own message when it sent one.
+   */
+  NOT_RUN: "NOT_RUN",
 } as const;
 
 /** One of this SDK's client-originated codes — see {@link CLIENT_ERROR_CODES}. */

@@ -550,6 +550,15 @@ export interface UseAgentInvokeOptions {
  */
 export type AgentInvokeStatus = "ready" | "connecting" | "thinking" | "using-tool" | "responding";
 
+/** One live user turn's send state ({@link UseAgentInvokeReturn.sendStates}); absent = sent. */
+export type SendState = "sending" | "waiting" | "failed";
+
+/** A waiting message the reader took back ({@link UseAgentInvokeReturn.abort}, `cancelWaiting`): its words, for the composer. */
+export interface WithdrawnSend {
+  clientMessageId: string;
+  text: string;
+}
+
 export interface UseAgentInvokeReturn {
   messages: AgentMessage[];
   /**
@@ -614,8 +623,20 @@ export interface UseAgentInvokeReturn {
    */
   threadClosed: ThreadClosed | null;
   threadId: string | null;
-  /** Abort the in-flight turn (the stream stops; partial text is kept). */
-  abort: () => void;
+  /**
+   * Stop (the queue wire's one Stop): close every request this hook has open. The running turn stops and keeps its
+   * partial text, as before. Each message still WAITING for its turn (sent while another was running, and neither
+   * started nor merged) leaves the transcript and is returned, so the host puts its words back in the composer.
+   * Another device's waiting messages are not touched. Returns `[]` when nothing was waiting.
+   */
+  abort: () => readonly WithdrawnSend[];
+  /**
+   * Cancel one waiting message (its bubble's Cancel, and the first half of its Edit: the host puts the returned
+   * words in the composer, and the reader's next send goes at the end). Returns `null`, and changes nothing, once the
+   * message is locked: its turn started (`session`) or it was answered with others (`done` with `merged`). A cancel
+   * can still lose to the server starting the turn at that moment; history is then the truth.
+   */
+  cancelWaiting: (clientMessageId: string) => WithdrawnSend | null;
   reset: () => void;
   /**
    * The folded AgJSON transcript, or `null`.
@@ -713,12 +734,16 @@ export interface UseAgentInvokeReturn {
   /**
    * The optimistic-send lifecycle, keyed by each live user turn's
    * `clientMessageId` (see {@link AgentMessage.clientMessageId}):
-   * `"sending"` until the pod's `session` frame admits the turn, `"failed"`
-   * when the turn errored BEFORE admission (the message never reached the
-   * agent — the R0 failed-to-send state with its retry affordance). Entries
-   * for admitted turns are removed (absent = sent). `reset()` clears it.
+   * `"sending"` until the pod's `session` frame admits the turn, `"waiting"`
+   * while the message waits behind a reply still running (the server queued
+   * it, or an older server refused it as busy and the hook holds it until the
+   * reply ends), `"failed"` when the turn errored BEFORE admission (the
+   * message never reached the agent — the R0 failed-to-send state with its
+   * retry affordance). Entries for admitted turns, and for messages answered
+   * together with a later one (`done` with `merged`), are removed (absent =
+   * sent). `reset()` clears it.
    */
-  sendStates: Readonly<Record<string, "sending" | "failed">>;
+  sendStates: Readonly<Record<string, SendState>>;
   /**
    * The input kinds (guuey#2549) the agent offered on the latest turn's
    * `session` frame, or `null` before any turn of this app was admitted. A

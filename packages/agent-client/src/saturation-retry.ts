@@ -31,6 +31,7 @@ import {
   agentResponseErrorFrom,
   hasWakingMarker,
   isWakingRefusal,
+  QUEUE_FULL_REASON,
   WakeTimedOutError,
 } from "./errors.js";
 import type { InvokeRequest, InvokeTransport } from "./types.js";
@@ -184,6 +185,9 @@ const MAX_SATURATION_RETRIES = 5;
  * reply sent the moment the previous answer ends then just goes through, and
  * a conversation that stays busy surfaces its refusal. It never fires
  * `onSaturationWait`, which speaks of capacity, not of this conversation.
+ * A `SESSION_BUSY` whose reason is `queue_full` is never retried: the
+ * thread already holds its most waiting messages, all of them the reader's
+ * own, and waiting a few seconds frees none of them.
  *
  * `SESSION_UNAVAILABLE` (503 + `Retry-After`) means the conversation is
  * briefly unavailable: its owner is contended or settling. The Router also
@@ -240,7 +244,7 @@ export function withSaturationRetry(
           capacityRetries += 1;
           waitMs = retryDelayMs(err.retryAfterSeconds, SATURATION_FALLBACK_DELAY_SECONDS);
           options.onSaturationWait?.({ attempt: capacityRetries, totalAttempts: retries + 1, waitMs });
-        } else if (err.code === AGENT_ERROR_CODES.SESSION_BUSY && !busyRetried) {
+        } else if (err.code === AGENT_ERROR_CODES.SESSION_BUSY && !busyRetried && err.reason !== QUEUE_FULL_REASON) {
           busyRetried = true;
           waitMs = retryDelayMs(err.retryAfterSeconds, SESSION_BUSY_FALLBACK_DELAY_SECONDS);
         } else if (err.code === AGENT_ERROR_CODES.DRAINING && !drainRetried) {
