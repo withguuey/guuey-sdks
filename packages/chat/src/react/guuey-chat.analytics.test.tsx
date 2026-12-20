@@ -95,7 +95,7 @@ describe("<GuueyChat analytics>", () => {
     expect(sink.mock.calls).toEqual([["helper_opened", { app_id: "app_1", surface: "inline", gui: "on" }]]);
   });
 
-  it("a host-owned input (composer off): markOpened → opened, handle.send counts the turn, a refused send does not", async () => {
+  it("a host-owned input (composer off): markOpened → opened, handle.send counts each turn it takes (one mid-reply too), a refused send does not", async () => {
     const { adapters, calls } = scriptedAdapters();
     const sink = vi.fn<ChatAnalyticsSink>();
     const ref = createRef<GuueyChatHandle>();
@@ -118,14 +118,19 @@ describe("<GuueyChat analytics>", () => {
       accepted = ref.current?.send("hello") ?? false;
     });
     expect(accepted).toBe(true);
-    // Mid-turn: the gate refuses, and a refused send is not a turn.
+    // Mid-turn the gate takes the send (the per-thread queue): it is a turn, counted as one.
     act(() => {
-      expect(ref.current?.send("again")).toBe(false);
+      expect(ref.current?.send("again")).toBe(true);
     });
-    await waitFor(() => expect(calls).toHaveLength(1));
+    // A refused send (blank text) is not a turn.
+    act(() => {
+      expect(ref.current?.send("   ")).toBe(false);
+    });
+    await waitFor(() => expect(calls).toHaveLength(2));
     expect(sink.mock.calls).toEqual([
       ["helper_opened", { app_id: "app_1", surface: "inline", gui: "off" }],
       ["helper_message_sent", { app_id: "app_1", turn: 1, surface: "inline", gui: "off" }],
+      ["helper_message_sent", { app_id: "app_1", turn: 2, surface: "inline", gui: "off" }],
     ]);
   });
 
