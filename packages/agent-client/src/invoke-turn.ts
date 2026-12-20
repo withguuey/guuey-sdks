@@ -249,7 +249,7 @@ export async function* invokeTurn(
         const parsed = parseLinkRequest(ev.data);
         if (parsed) yield { kind: "profile-link", request: parsed };
       } else if (ev.event === "queued") {
-        // The per-thread queue (router's wire v3): this request waits for the running turn to end.
+        // The per-thread queue: this request waits for the running turn to end.
         const position = positionOf(ev.data);
         yield { kind: "queued", ...(position !== undefined ? { position } : {}) };
       } else if (ev.event === "done") {

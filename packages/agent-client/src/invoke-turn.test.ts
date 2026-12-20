@@ -244,7 +244,7 @@ describe("invokeTurn", () => {
   });
 });
 
-describe("invokeTurn: the per-thread queue (router's wire v3)", () => {
+describe("invokeTurn: the per-thread queue", () => {
   it("a waiting request that is answered on another request: queued, heartbeats, then done with merged", async () => {
     const events = await collect(
       transportOf(

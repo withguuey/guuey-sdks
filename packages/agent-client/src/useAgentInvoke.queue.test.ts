@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The per-thread queue on the invoke stream (wire paper v3), the client side: a send while a reply runs goes at once,
+ * The per-thread queue on the invoke stream, the client side: a send while a reply runs goes at once,
  * and each ending reads right: a waiting message ("waiting" from `queued`), one answered with others (`done` with
  * `merged`: sent, no empty reply row, no reload), one that did not run (E4/E6: failed, Retry), Stop (the running turn
  * keeps its text, each waiting message comes back to the composer), Cancel on one waiting message, a full queue (not
@@ -152,7 +152,7 @@ function shape(rows: readonly AgentMessage[]): string[] {
   return rows.map((m) => `${m.role}:${m.text}`);
 }
 
-describe("useAgentInvoke: the per-thread queue (wire v3), client side", () => {
+describe("useAgentInvoke: the per-thread queue, client side", () => {
   it("a send while a reply runs goes at once, waits from `queued`, and draws its reply after its own row", async () => {
     const { adapters, calls } = stubServer();
     const { result, unmount } = hook(adapters);
@@ -396,7 +396,7 @@ describe("useAgentInvoke: the per-thread queue (wire v3), client side", () => {
     await sendNow(() => result.current.send("first"));
     await frames(calls[0], SESSION, text("One."));
     await sendNow(() => result.current.send("second"));
-    // The released Router's own answer (2a0db9b89bf9), byte for byte: the ground the hold-back rests on.
+    // The released Router's own answer, byte for byte: the ground the hold-back rests on.
     const busy = await refusal("session-busy.release-router.json");
     await act(async () => {
       calls[1]?.refuse(busy);

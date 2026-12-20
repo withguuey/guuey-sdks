@@ -127,7 +127,7 @@ describe("agentResponseErrorFrom — the one Response → error builder", () => 
   });
 
   it("reads the body's string `reason`: the Router's pinned queue-full bytes are the full-queue refusal, and nothing else is", async () => {
-    // The ONE fixture the Router's own test reads too (infra-router's exact bytes).
+    // The ONE fixture the Router's own test reads too (the Router's exact bytes).
     const face = pinned("session-busy.queue-full.router.json");
     expect(face.body).toBe(
       '{"code":"SESSION_BUSY","message":"Not sent. Your earlier messages are still waiting for a reply. Try again once it arrives.","reason":"queue_full"}',
