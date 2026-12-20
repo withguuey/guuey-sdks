@@ -26,7 +26,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Reducer, type AgClientCapabilities, type AgReduceResult } from "@silverprotocol/core";
 import { A2UI_GUUEY_CATALOG_ID, JSON_RENDER_CATALOG_ID } from "./catalogs.js";
-import { invokeTurn, toInvokeUrl, type InvokeTurnEvent, type TurnMerged } from "./invoke-turn.js";
+import { invokeTurn, toInvokeUrl, type InvokeTurnEvent } from "./invoke-turn.js";
 import { buildInvokeBody, type InvokeBody } from "./invoke-body.js";
 import { buildInvokeBodyV2, isRequestShapeRefusal, type InvokeBodyV2 } from "./invoke-body-v2.js";
 import { AGENT_CLIENT_VERSION } from "./client-version.js";
@@ -621,19 +621,14 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
   // The queue wire (increment 1): every request this hook has open, by clientMessageId, in send order. A send while
   // another runs goes at once; the server queues it (or an older one refuses it as busy, and the hook holds it).
   const liveRef = useRef(new Map<string, LiveRequest>());
-  // A merged message answered on another device's request: its bounded history reads, which Stop, reset and an app
-  // switch end.
-  const followsRef = useRef(new Set<AbortController>());
   // The request whose turn `status` and `activeTool` describe: the one sent with nothing else open, or the latest one
   // admitted. Only it moves them, so a waiting message never flips the running turn's status.
   const statusOwnerRef = useRef<string | null>(null);
   // Wakes each message held back behind earlier ones whenever a request closes.
   const closeListenersRef = useRef(new Set<() => void>());
-  /** Close every open request and every merged-message follow. */
+  /** Close every open request. */
   const closeAll = useCallback((): void => {
     for (const request of liveRef.current.values()) request.controller.abort();
-    for (const follow of followsRef.current) follow.abort();
-    followsRef.current.clear();
   }, []);
   // Mirror the latest threadId + adapters into refs so `send` reads fresh
   // values without depending on them (keeps the callback identity stable and
@@ -833,8 +828,6 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
       }
       request.controller.abort();
     }
-    for (const follow of followsRef.current) follow.abort();
-    followsRef.current.clear();
     withdraw(taken.map((t) => t.clientMessageId));
     return taken;
   }, [withdraw]);
@@ -1136,17 +1129,14 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         controller.abort();
       };
       /** A history read that already holds THIS turn's finished reply (see {@link stallProbeDecision}). */
-      const holdsFinishedReply = (
-        result: HistoryLoadResult | null,
-        key: string = clientMessageId,
-      ): result is HistoryTranscript => {
+      const holdsFinishedReply = (result: HistoryLoadResult | null): result is HistoryTranscript => {
         if (!result || "gone" in result) return false;
         const local = localRows();
         let localUserCount = 0;
         for (const m of local) if (m.role === "user") localUserCount += 1;
         return (
           stallProbeDecision(result.messages, localUserCount, {
-            clientMessageId: key,
+            clientMessageId,
             truncated: result.truncated === true,
             ...(result.order !== undefined ? { order: result.order } : {}),
             localRows: local,
@@ -1371,8 +1361,8 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
               });
         // The shape this turn's body actually went in: the W1 fallback moves it to 1.
         let sentShape: RequestShape = shape;
-        // The queue wire's E3: the message whose request carries this one's answer.
-        let merged: TurnMerged | undefined;
+        // The queue wire's E3: this message was answered together with a later one.
+        let merged = false;
 
         // The ack gate (`partsAcknowledged`, `./parts-ack`: the one rule, which a runtime's test runs too), asked in
         // the shape this turn's body actually went in. Without it the turn is cut before any reply.
@@ -1458,8 +1448,9 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
               if (ev.threadClosed !== undefined) setThreadClosed(ev.threadClosed);
               if (ev.merged !== undefined && !admitted) {
                 // Answered together with a later message (the queue wire's E3): sent, and its answer is that
-                // message's, so this one has no reply row of its own.
-                merged = ev.merged;
+                // message's, so this one has no reply row of its own. When that message is another device's, its
+                // answer is drawn by the next read of the conversation (a follow is the queue's increment 2).
+                merged = true;
                 request.locked = true;
                 markSend(null);
                 setMessages((prev) => withoutEmptyReplyOf(prev, clientMessageId));
@@ -1534,44 +1525,12 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         // E4 (`done` with no `session` and no `merged`, after an in-band error or not) and E6 (the stream ended after
         // `queued`, before `session`): nothing was stored, so the send failed and Retry sends it again (same key).
         // The server's own words stand when it sent any.
-        if (!admitted && merged === undefined && !turnEnded && !controller.signal.aborted && (sawDone || request.queued)) {
+        if (!admitted && !merged && !turnEnded && !controller.signal.aborted && (sawDone || request.queued)) {
           if (!sawErrorFrame) {
             setError(NOT_RUN_MESSAGE);
             setErrorCode(CLIENT_ERROR_CODES.NOT_RUN);
           }
           markSend("failed");
-          return;
-        }
-        // ── A merged message whose answer runs on another device's request ──
-        // Its reply streams there, not here: a few bounded history reads (the stall watchdog's window and count)
-        // adopt it once that turn has finished. Not finding it is no failure, the message was sent, and the next read
-        // of the conversation draws the answer.
-        if (merged !== undefined && !liveRef.current.has(merged.into)) {
-          const into = merged.into;
-          const follow = new AbortController();
-          followsRef.current.add(follow);
-          const reads = stall?.probeAttempts ?? STALL_RECOVERY_DEFAULTS.probeAttempts;
-          const tid = threadIdRef.current;
-          const history = adaptersRef.current.history;
-          // The follow holds nothing open: a message held behind this one may go now.
-          liveRef.current.delete(clientMessageId);
-          for (const wake of [...closeListenersRef.current]) wake();
-          for (let read = 0; read < reads && tid && history && !follow.signal.aborted; read += 1) {
-            await delayUnlessAborted(stall?.windowMs ?? STALL_RECOVERY_DEFAULTS.windowMs, follow.signal);
-            if (follow.signal.aborted) break;
-            let result: HistoryLoadResult | null;
-            try {
-              result = await history.load(tid);
-            } catch {
-              result = null; // a failed read finds nothing, like the stall probe's
-            }
-            // Only while nothing else of this hook is open: an adoption must not redraw a live turn.
-            if (!follow.signal.aborted && liveRef.current.size === 0 && holdsFinishedReply(result, into)) {
-              adoptFrom(result);
-              break;
-            }
-          }
-          followsRef.current.delete(follow);
           return;
         }
         // ── A stream that CLOSED without `done` ─────────────────────────

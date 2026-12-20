@@ -15,9 +15,7 @@ import { AGENT_ERROR_CODES, CLIENT_ERROR_CODES } from "./error-codes.js";
 import { AgentResponseError, NOT_RUN_MESSAGE, QUEUE_FULL_REASON } from "./errors.js";
 import type {
   AgentInvokeAdapters,
-  AgentInvokeHistoryAdapter,
   AgentMessage,
-  HistoryLoadResult,
   InvokeRequest,
   UseAgentInvokeOptions,
 } from "./types.js";
@@ -38,13 +36,12 @@ interface Channel {
 
 type Item = { kind: "chunk"; chunk: string } | { kind: "end" } | { kind: "refuse"; err: unknown };
 
-function stubServer(opts: { stored?: string; history?: AgentInvokeHistoryAdapter } = {}) {
+function stubServer() {
   const calls: Channel[] = [];
   let n = 0;
   const adapters: AgentInvokeAdapters = {
-    storage: { load: () => opts.stored ?? null, save: () => {} },
+    storage: { load: () => null, save: () => {} },
     generateId: () => `cmid-${++n}`,
-    ...(opts.history !== undefined ? { history: opts.history } : {}),
     transport: async function* (req: InvokeRequest): AsyncGenerator<string> {
       const items: Item[] = [];
       let wake: (() => void) | null = null;
@@ -197,27 +194,9 @@ describe("useAgentInvoke: the per-thread queue (wire v3), client side", () => {
     unmount();
   });
 
-  it("a message sent alone, queued behind another device and merged there, reads sent at once and adopts the answer", async () => {
-    let loads = 0;
-    const history: AgentInvokeHistoryAdapter = {
-      load: async (): Promise<HistoryLoadResult> => {
-        loads += 1;
-        // The mount's read holds nothing yet; later reads hold the batch, answered on the other device's message.
-        if (loads === 1) return { messages: [] };
-        return {
-          messages: [
-            { role: "user", text: "from here", clientMessageId: "cmid-1" },
-            { role: "user", text: "from my phone", clientMessageId: "phone-1" },
-            { role: "assistant", text: "Answer to both." },
-          ],
-        };
-      },
-    };
-    const { adapters, calls } = stubServer({ stored: "t-1", history });
-    const { result, unmount } = hook(adapters, { stallRecovery: { windowMs: 40, probeAttempts: 3 } });
-    await act(async () => {
-      await settle();
-    });
+  it("a message sent alone, queued behind another device and merged there, reads sent at once: no stuck state, no empty row", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
     await sendNow(() => result.current.send("from here"));
     await frames(calls[0], sse("queued", { position: 1 }));
     expect(result.current.sendStates).toEqual({ "cmid-1": "waiting" });
@@ -225,16 +204,13 @@ describe("useAgentInvoke: the per-thread queue (wire v3), client side", () => {
 
     await frames(calls[0], merged("phone-1", 7));
     await close(calls[0]);
-    await act(async () => {
-      await new Promise<void>((resolve) => setTimeout(resolve, 200));
-      await settle();
-    });
-    // The old client's face (stuck "sending", an empty reply row until reload) is gone.
+    // The old client's face (stuck "sending", an empty reply row until reload) is gone. The answer runs on the other
+    // device's request; the next read of the conversation draws it.
     expect(result.current.sendStates).toEqual({});
     expect(emptyReplies(result.current.messages)).toBe(0);
     expect(result.current.status).toBe("ready");
-    expect(shape(result.current.messages)).toEqual(["user:from here", "user:from my phone", "assistant:Answer to both."]);
-    expect(result.current.adopted).toBe(true);
+    expect(result.current.error).toBeNull();
+    expect(shape(result.current.messages)).toEqual(["user:from here"]);
     unmount();
   });
 
