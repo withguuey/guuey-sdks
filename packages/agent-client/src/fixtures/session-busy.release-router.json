@@ -1,0 +1,10 @@
+{
+  "about": "The per-thread queue's N-1 hold-back rests on this answer: a Router before the queue refuses a second message on a thread that is still answering with 409 SESSION_BUSY, before the head, storing nothing. Released Router 2a0db9b89bf9 (invoke-routing.ts busyRefusal 'active' and writeRoutingRefusal). `body` is the response body byte for byte.",
+  "source": "written from the released Router's code at 2a0db9b89bf9: status 409, Retry-After RETRY_AFTER_LONG_SECONDS (5), body { code, message } with SESSION_BUSY_ACTIVE_MESSAGE.",
+  "status": 409,
+  "headers": {
+    "Content-Type": "application/json",
+    "Retry-After": "5"
+  },
+  "body": "{\"code\":\"SESSION_BUSY\",\"message\":\"This conversation is still answering a message. Try again in a few seconds.\"}"
+}

@@ -71,6 +71,24 @@ describe("isWakingRefusal", () => {
   });
 });
 
+/** A refusal pinned in `fixtures/` (status, headers, body bytes) and a fresh Response of it. */
+function pinned(file: "session-busy.queue-full.router.json" | "session-busy.release-router.json"): {
+  body: string;
+  response: () => Response;
+} {
+  const raw: unknown = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", file), "utf8"));
+  if (typeof raw !== "object" || raw === null) throw new Error(`${file}: not an object`);
+  const status: unknown = Reflect.get(raw, "status");
+  const headers: unknown = Reflect.get(raw, "headers");
+  const body: unknown = Reflect.get(raw, "body");
+  if (typeof status !== "number" || typeof body !== "string" || typeof headers !== "object" || headers === null) {
+    throw new Error(`${file}: not a refusal face`);
+  }
+  const h = new Headers();
+  for (const [name, value] of Object.entries(headers)) if (typeof value === "string") h.set(name, value);
+  return { body, response: () => new Response(body, { status, headers: h }) };
+}
+
 describe("agentResponseErrorFrom — the one Response → error builder", () => {
   it("reads the pod's code, message, status and Retry-After hint", async () => {
     const err = await agentResponseErrorFrom(
@@ -108,17 +126,22 @@ describe("agentResponseErrorFrom — the one Response → error builder", () => 
     }
   });
 
-  it("reads the body's string `reason`; a full queue is SESSION_BUSY with reason queue_full, and nothing else is", async () => {
-    const full = await agentResponseErrorFrom(
-      new Response(JSON.stringify({ code: "SESSION_BUSY", message: "Not sent.", reason: QUEUE_FULL_REASON }), {
-        status: 409,
-        headers: { "Retry-After": "5" },
-      }),
+  it("reads the body's string `reason`: the Router's pinned queue-full bytes are the full-queue refusal, and nothing else is", async () => {
+    // The ONE fixture the Router's own test reads too (infra-router's exact bytes).
+    const face = pinned("session-busy.queue-full.router.json");
+    expect(face.body).toBe(
+      '{"code":"SESSION_BUSY","message":"Not sent. Your earlier messages are still waiting for a reply. Try again once it arrives.","reason":"queue_full"}',
     );
-    expect(full.reason).toBe("queue_full");
+    const full = await agentResponseErrorFrom(face.response());
+    expect(full.reason).toBe(QUEUE_FULL_REASON);
+    expect(full.retryAfterSeconds).toBe(5);
     expect(isQueueFullRefusal(full)).toBe(true);
+    // A Router before the reason (the released one's busy answer, byte for byte) reads as plain SESSION_BUSY.
+    const plain = await agentResponseErrorFrom(pinned("session-busy.release-router.json").response());
+    expect(plain.code).toBe("SESSION_BUSY");
+    expect(plain.reason).toBeUndefined();
+    expect(isQueueFullRefusal(plain)).toBe(false);
     for (const body of [
-      '{"code":"SESSION_BUSY","message":"m"}',
       '{"code":"SESSION_BUSY","message":"m","reason":""}',
       '{"code":"SESSION_BUSY","message":"m","reason":7}',
       '{"code":"POD_SATURATED","message":"m","reason":"queue_full"}',

@@ -1,0 +1,10 @@
+{
+  "about": "The per-thread queue at its depth (wire paper v3 section 4): the Router refuses the ninth waiting request with 409 SESSION_BUSY and reason queue_full, before the head, storing nothing. The client reads `reason` and does not retry it. The ONE fixture both sides pin: the Router's test reads the same bytes (infra-router's increment-1 follow-up). `body` is the response body byte for byte.",
+  "source": "infra-router's exact bytes for the queue-full refusal (12-20): status 409, Retry-After 5, body { code, message, reason }.",
+  "status": 409,
+  "headers": {
+    "Content-Type": "application/json",
+    "Retry-After": "5"
+  },
+  "body": "{\"code\":\"SESSION_BUSY\",\"message\":\"Not sent. Your earlier messages are still waiting for a reply. Try again once it arrives.\",\"reason\":\"queue_full\"}"
+}

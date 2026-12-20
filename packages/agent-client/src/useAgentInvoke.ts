@@ -359,7 +359,12 @@ function hasEarlierOpen(open: ReadonlyMap<string, LiveRequest>, clientMessageId:
 
 /**
  * An older server's answer to a message sent while its conversation was still answering: `SESSION_BUSY`, and not
- * the queue's own `queue_full`. Nothing was stored, so the message can wait and go once the running reply ends.
+ * the queue's own `queue_full`. Nothing was stored, so the message can wait and go once the running reply ends. Every
+ * Router this client can meet refuses a concurrent send so before storing anything (pinned with the released Router's
+ * own answer, `fixtures/session-busy.release-router.json`).
+ *
+ * A COMPATIBILITY branch (the N-1 hold-back). It leaves once the queue is armed on every env AND the N-1 window has
+ * passed (guuey#2622's sub-row); the hand that removes it lowers the widget's byte ceiling to its measured number.
  */
 function isBusyBehindRefusal(err: unknown): boolean {
   return err instanceof AgentResponseError && err.code === AGENT_ERROR_CODES.SESSION_BUSY && !isQueueFullRefusal(err);
@@ -901,6 +906,8 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
 
   const send = useCallback(
     async (input: string, sendOpts?: SendOptions) => {
+      // A host that sends an id that is still open sends nothing and changes nothing: the open request carries it.
+      if (sendOpts?.clientMessageId !== undefined && liveRef.current.has(sendOpts.clientMessageId)) return;
       // An already-aborted external signal refuses the send outright —
       // before the optimistic transcript push, so nothing is left to undo.
       // guuey#2031: a host that named this turn beforehand (a drawn card
@@ -991,8 +998,6 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         sendOpts?.clientMessageId !== undefined && sendOpts.clientMessageId !== ""
           ? sendOpts.clientMessageId
           : adaptersRef.current.generateId();
-      // A host that sends an id that is still open sends nothing: the open request already carries it.
-      if (liveRef.current.has(clientMessageId)) return;
       // guuey#2031: the writer contract runs HERE, the one send path, so the
       // optimistic row and the body carry the same list or neither does.
       const tapLabels = sendOpts?.tapLabels !== undefined ? writeTapLabels(sendOpts.tapLabels) : undefined;
@@ -1522,9 +1527,11 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
           if ((await sendOnce()) === "failed") return;
         }
         // ── The queue wire: a waiting message that was not run ──────────
-        // E4 (`done` with no `session` and no `merged`, after an in-band error or not) and E6 (the stream ended after
-        // `queued`, before `session`): nothing was stored, so the send failed and Retry sends it again (same key).
-        // The server's own words stand when it sent any.
+        // E4 (`done` with no `session` and no `merged`) and E6 (the stream ended after `queued`, before `session`):
+        // nothing was stored, so the send failed and Retry sends it again (same key). The server's own words stand when
+        // it sent any: the Router's E4 always sends its `error` first (SESSION_UNAVAILABLE), so the reader sees that
+        // line and code, and NOT_RUN is in practice E6's. The same rule covers any `done` without `session` on a send
+        // that was never queued (an in-band refusal before the turn): failed with Retry, where it used to stay "sending".
         if (!admitted && !merged && !turnEnded && !controller.signal.aborted && (sawDone || request.queued)) {
           if (!sawErrorFrame) {
             setError(NOT_RUN_MESSAGE);

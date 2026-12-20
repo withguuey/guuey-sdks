@@ -12,13 +12,34 @@ import { describe, expect, it } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { useAgentInvoke } from "./useAgentInvoke.js";
 import { AGENT_ERROR_CODES, CLIENT_ERROR_CODES } from "./error-codes.js";
-import { AgentResponseError, NOT_RUN_MESSAGE, QUEUE_FULL_REASON } from "./errors.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { agentResponseErrorFrom, type AgentResponseError, NOT_RUN_MESSAGE } from "./errors.js";
 import type {
   AgentInvokeAdapters,
   AgentMessage,
   InvokeRequest,
   UseAgentInvokeOptions,
 } from "./types.js";
+
+/**
+ * A refusal pinned in `fixtures/` (status, headers and body bytes), read the way every transport reads one: through
+ * `agentResponseErrorFrom`. `session-busy.queue-full.router.json` is the ONE fixture the Router's test reads too.
+ */
+async function refusal(file: "session-busy.queue-full.router.json" | "session-busy.release-router.json"): Promise<AgentResponseError> {
+  // Under jsdom `import.meta.url` is an http URL, so the file is found from the package root, where vitest runs.
+  const raw: unknown = JSON.parse(readFileSync(join(process.cwd(), "src", "fixtures", file), "utf8"));
+  if (typeof raw !== "object" || raw === null) throw new Error(`${file}: not an object`);
+  const status: unknown = Reflect.get(raw, "status");
+  const headers: unknown = Reflect.get(raw, "headers");
+  const body: unknown = Reflect.get(raw, "body");
+  if (typeof status !== "number" || typeof body !== "string" || typeof headers !== "object" || headers === null) {
+    throw new Error(`${file}: not a refusal face`);
+  }
+  const h = new Headers();
+  for (const [name, value] of Object.entries(headers)) if (typeof value === "string") h.set(name, value);
+  return agentResponseErrorFrom(new Response(body, { status, headers: h }));
+}
 
 function sse(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -231,6 +252,23 @@ describe("useAgentInvoke: the per-thread queue (wire v3), client side", () => {
     unmount();
   });
 
+  it("a send never queued whose stream ends with `done` and no `session` (an in-band refusal) fails with the server's words; it used to stay sending", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
+    await sendNow(() => result.current.send("hello"));
+    await frames(
+      calls[0],
+      sse("error", { message: "This conversation is briefly unavailable.", code: "SESSION_UNAVAILABLE" }),
+      sse("done", { stopReason: "error" }),
+    );
+    await close(calls[0]);
+    expect(result.current.sendStates).toEqual({ "cmid-1": "failed" });
+    expect(result.current.errorCode).toBe("SESSION_UNAVAILABLE");
+    expect(result.current.error).toBe("This conversation is briefly unavailable.");
+    expect(result.current.status).toBe("ready");
+    unmount();
+  });
+
   it("E4 without words, and E6 (the stream ends after `queued`): failed, NOT_RUN", async () => {
     const { adapters, calls } = stubServer();
     const { result, unmount } = hook(adapters);
@@ -316,26 +354,39 @@ describe("useAgentInvoke: the per-thread queue (wire v3), client side", () => {
     await sendNow(() => result.current.send("first"));
     await frames(calls[0], SESSION, text("One"));
     await sendNow(() => result.current.send("second"));
+    const full = await refusal("session-busy.queue-full.router.json");
+    expect(full.retryAfterSeconds).toBe(5);
     await act(async () => {
-      calls[1]?.refuse(
-        new AgentResponseError(
-          "Not sent.",
-          409,
-          AGENT_ERROR_CODES.SESSION_BUSY,
-          5,
-          false,
-          false,
-          QUEUE_FULL_REASON,
-        ),
-      );
+      calls[1]?.refuse(full);
       await settle();
     });
     expect(calls).toHaveLength(2);
     expect(result.current.sendStates).toEqual({ "cmid-2": "failed" });
     expect(result.current.errorCode).toBe(CLIENT_ERROR_CODES.QUEUE_FULL);
+    expect(result.current.error).toBe("Not sent. Your earlier messages are still waiting for a reply. Try again once it arrives.");
+    // The reader's words stay, on the failed row.
+    expect(shape(result.current.messages)).toContain("user:second");
     expect(result.current.status).toBe("responding");
     await frames(calls[0], DONE);
     await close(calls[0]);
+    unmount();
+  });
+
+  it("a SESSION_BUSY WITHOUT `reason` (a Router before the reason) takes the plain busy path: words kept, the server's line shown", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
+    await sendNow(() => result.current.send("hello"));
+    const busy = await refusal("session-busy.release-router.json");
+    expect(busy.code).toBe(AGENT_ERROR_CODES.SESSION_BUSY);
+    expect(busy.retryAfterSeconds).toBe(5);
+    await act(async () => {
+      calls[0]?.refuse(busy);
+      await settle();
+    });
+    expect(result.current.sendStates).toEqual({ "cmid-1": "failed" });
+    expect(result.current.errorCode).toBe(AGENT_ERROR_CODES.SESSION_BUSY);
+    expect(result.current.error).toBe("This conversation is still answering a message. Try again in a few seconds.");
+    expect(shape(result.current.messages)).toContain("user:hello");
     unmount();
   });
 
@@ -345,8 +396,10 @@ describe("useAgentInvoke: the per-thread queue (wire v3), client side", () => {
     await sendNow(() => result.current.send("first"));
     await frames(calls[0], SESSION, text("One."));
     await sendNow(() => result.current.send("second"));
+    // The released Router's own answer (2a0db9b89bf9), byte for byte: the ground the hold-back rests on.
+    const busy = await refusal("session-busy.release-router.json");
     await act(async () => {
-      calls[1]?.refuse(new AgentResponseError("busy", 409, AGENT_ERROR_CODES.SESSION_BUSY, 5));
+      calls[1]?.refuse(busy);
       await settle();
     });
     expect(result.current.sendStates).toEqual({ "cmid-2": "waiting" });

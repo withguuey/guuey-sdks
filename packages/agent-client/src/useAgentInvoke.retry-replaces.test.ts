@@ -116,8 +116,8 @@ describe("useAgentInvoke — a Retry replaces its failed row (guuey#2608)", () =
     unmount();
   });
 
-  it("a Retry the hook refuses because a turn is under way drops nothing", async () => {
-    const { adapters, bodies, release } = podAdapters(["refuse", "hold"]);
+  it("a Retry while another turn is under way goes at once (the per-thread queue) and still takes its failed row's place", async () => {
+    const { adapters, bodies, release } = podAdapters(["refuse", "hold", "answer"]);
     const { result, unmount } = hook(adapters);
     await act(async () => {
       await result.current.send("hello");
@@ -133,19 +133,20 @@ describe("useAgentInvoke — a Retry replaces its failed row (guuey#2608)", () =
     await act(async () => {
       await result.current.send("hello", { replaces: "cmid-1" });
     });
+    // The failed row left with its ledger entry; the Retry went as its own request, under its own id.
     expect(result.current.messages.filter((m) => m.role === "user").map((m) => m.clientMessageId)).toEqual([
-      "cmid-1",
       "cmid-2",
+      "cmid-3",
     ]);
-    expect(result.current.sendStates["cmid-1"]).toBe("failed");
-    expect(bodies).toHaveLength(2);
+    expect(result.current.sendStates["cmid-1"]).toBeUndefined();
+    expect(bodies).toHaveLength(3);
 
     await act(async () => {
       release();
       await pending;
     });
     expect(result.current.status).toBe("ready");
-    expect(result.current.sendStates["cmid-1"]).toBe("failed");
+    expect(result.current.sendStates).toEqual({});
     unmount();
   });
 
