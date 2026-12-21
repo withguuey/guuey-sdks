@@ -389,6 +389,7 @@ function invokeReturn(over: Partial<UseAgentInvokeReturn> = {}): UseAgentInvokeR
     threadClosed: null,
     threadId: "t1",
     abort: vi.fn(() => []),
+    abortKeepingWaiting: vi.fn(),
     cancelWaiting: vi.fn(() => null),
     reset: vi.fn(),
     reduceResult: null,

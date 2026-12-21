@@ -631,6 +631,12 @@ export interface UseAgentInvokeReturn {
    */
   abort: () => readonly WithdrawnSend[];
   /**
+   * Stop for a host with no composer of its own (a page whose input lives in the host page): the running turn stops
+   * exactly as with {@link abort}, but each message still waiting for its turn STAYS in the transcript, as a send that
+   * did not run (failed, with the not-run line, and Retry sends the same message again). Nothing is taken back.
+   */
+  abortKeepingWaiting: () => void;
+  /**
    * Cancel one waiting message (its bubble's Cancel, and the first half of its Edit: the host puts the returned
    * words in the composer, and the reader's next send goes at the end). Returns `null`, and changes nothing, once the
    * message is locked: its turn started (`session`) or it was answered with others (`done` with `merged`). A cancel

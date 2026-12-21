@@ -349,6 +349,8 @@ interface LiveRequest {
   locked: boolean;
   /** Taken back by Stop or `cancelWaiting`: its rows and ledger entry already left the transcript. */
   withdrawn: boolean;
+  /** Stopped while waiting, and kept (`abortKeepingWaiting()`): it ends as a send that did not run. */
+  keptNotSent: boolean;
 }
 
 /** Whether a request was opened before `clientMessageId` and is still open (a Map keeps send order). */
@@ -824,18 +826,26 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
     });
   }, []);
 
-  const abort = useCallback((): readonly WithdrawnSend[] => {
+  /** Stop every open request; each waiting one is taken back, or (`keep`) kept as a send that did not run. */
+  const stopAll = useCallback((keep: boolean): readonly WithdrawnSend[] => {
     const taken: WithdrawnSend[] = [];
     for (const [clientMessageId, request] of liveRef.current) {
       if (!request.locked && (request.behind || request.queued)) {
-        request.withdrawn = true;
-        taken.push({ clientMessageId, text: request.text });
+        if (keep) request.keptNotSent = true;
+        else {
+          request.withdrawn = true;
+          taken.push({ clientMessageId, text: request.text });
+        }
       }
       request.controller.abort();
     }
     withdraw(taken.map((t) => t.clientMessageId));
     return taken;
   }, [withdraw]);
+  const abort = useCallback((): readonly WithdrawnSend[] => stopAll(false), [stopAll]);
+  const abortKeepingWaiting = useCallback((): void => {
+    stopAll(true);
+  }, [stopAll]);
 
   const cancelWaiting = useCallback(
     (clientMessageId: string): WithdrawnSend | null => {
@@ -1024,6 +1034,7 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         queued: false,
         locked: false,
         withdrawn: false,
+        keptNotSent: false,
       };
       liveRef.current.set(clientMessageId, request);
       if (!request.behind) {
@@ -1632,7 +1643,13 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
           // pre-admission cancel clears the "sending" entry — a turn the
           // user stopped is not a failed send.
           setAborted(true);
-          if (!admitted) markSend(null);
+          // A waiting message Stop kept (a host with no composer): it did not run, so it ends failed, with the
+          // not-run line and Retry, never silently gone. Every other pre-admission cancel clears its entry.
+          if (!admitted && request.keptNotSent) {
+            setError(NOT_RUN_MESSAGE);
+            setErrorCode(CLIENT_ERROR_CODES.NOT_RUN);
+            markSend("failed");
+          } else if (!admitted) markSend(null);
         }
       }
     },
@@ -1653,6 +1670,7 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
     threadClosed,
     threadId,
     abort,
+    abortKeepingWaiting,
     cancelWaiting,
     reset,
     reduceResult,

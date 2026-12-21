@@ -314,6 +314,29 @@ describe("useAgentInvoke: the per-thread queue, client side", () => {
     unmount();
   });
 
+  it("abortKeepingWaiting (a host with no composer): the waiting messages stay as sends that did not run, with Retry", async () => {
+    const { adapters, calls } = stubServer();
+    const { result, unmount } = hook(adapters);
+    await sendNow(() => result.current.send("first"));
+    await frames(calls[0], SESSION, text("Partial"));
+    await sendNow(() => result.current.send("second"));
+    await frames(calls[1], sse("queued", { position: 1 }));
+    await sendNow(() => result.current.send("third"));
+
+    await act(async () => {
+      result.current.abortKeepingWaiting();
+      await settle();
+    });
+    // Nothing taken back: the words stay in the transcript, where the reader sees what did not go.
+    expect(calls.every((c) => c.signal.aborted)).toBe(true);
+    expect(shape(result.current.messages)).toEqual(["user:first", "assistant:Partial", "user:second", "user:third"]);
+    expect(result.current.sendStates).toEqual({ "cmid-2": "failed", "cmid-3": "failed" });
+    expect(result.current.errorCode).toBe(CLIENT_ERROR_CODES.NOT_RUN);
+    expect(result.current.error).toBe(NOT_RUN_MESSAGE);
+    expect(result.current.status).toBe("ready");
+    unmount();
+  });
+
   it("Cancel takes back one waiting message; a running or merged one is locked", async () => {
     const { adapters, calls } = stubServer();
     const { result, unmount } = hook(adapters);
