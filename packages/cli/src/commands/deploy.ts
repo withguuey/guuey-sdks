@@ -94,7 +94,7 @@ import {
   nocodeLiveRefusal,
 } from '../deploy-plan';
 import type { DeploymentsResponse } from './pull';
-import { buildGguiAssetPush, pushGguiAssetsLeg, type GguiAssetPushBody } from '../ggui-assets';
+import { buildGguiAssetPush, pushGguiAssetsLeg } from '../ggui-assets';
 import * as out from '../output';
 import { DEPLOY_WAIT_MS, stillDeployingMessage } from './deploy-wait';
 import { maybePrintThemeHint } from './theme-hint';
@@ -998,6 +998,23 @@ export function ensureInstalled(opts: {
 
 // ─── Code mode: one-command orchestrator ──────────────────────────────────
 
+/** What a code deploy says when the `ggui` section's assets were not pushed, whatever the reason (marketing's words). */
+export const GGUI_ASSETS_SKIPPED = "  ggui assets weren't uploaded. The deploy continues without them.";
+
+/** Pack and push the `ggui` section's assets. `false` = not pushed: a missing or broken file, or any answer but a 2xx. */
+async function pushGguiAssets(
+  root: string,
+  configFile: string,
+  target: Omit<Parameters<typeof pushGguiAssetsLeg>[0], 'body'>,
+): Promise<boolean> {
+  try {
+    const body = await buildGguiAssetPush(root, configFile);
+    return (await pushGguiAssetsLeg({ ...target, body })).pushed;
+  } catch {
+    return false; // the deploy goes on, and the caller says so
+  }
+}
+
 /**
  * The orchestrated code-mode deploy (design doc §7): MCP legs → ggui leg →
  * build-then-pack agent leg. Requires a `guuey.json` — the config that
@@ -1162,30 +1179,13 @@ async function deployCode(opts: {
     }
   }
 
-  // ── Step 3: ggui asset leg ──
+  // ── Step 3: ggui asset leg. It never stops a deploy: nothing in the agent's
+  //    build, upload or trigger reads its result, and a project scaffolded
+  //    before 0.37.0 carries the section without its owner ever using it. ──
   if (doc.ggui?.configFile) {
-    let body: GguiAssetPushBody;
-    try {
-      body = await buildGguiAssetPush(root, doc.ggui.configFile);
-    } catch (err) {
-      out.error(`Failed to pack ggui assets: ${err instanceof Error ? err.message : String(err)}`);
-      process.exit(1);
-    }
-    try {
-      const result = await pushGguiAssetsLeg({ appId, body, auth, config });
-      if (result.pushed) {
-        // The 200 path was silent — a receipt had to be argued from the
-        // absence of errors (QA, batch52 positive control 2026-09-03).
-        console.log('  ✓ ggui assets pushed');
-      } else {
-        console.log(
-          '  ggui assets not pushed — the leg is not yet armed on this environment; deploy continues',
-        );
-      }
-    } catch (err) {
-      out.error(`ggui asset push failed: ${err instanceof Error ? err.message : String(err)}`);
-      process.exit(1);
-    }
+    console.log(
+      (await pushGguiAssets(root, doc.ggui.configFile, { appId, auth, config })) ? '  ✓ ggui assets pushed' : GGUI_ASSETS_SKIPPED,
+    );
   }
 
   // ── Step 4: agent leg (last) — build, THEN pack (the node_modules

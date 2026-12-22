@@ -69,7 +69,7 @@ vi.mock('../deploy-shared.js', async (importOriginal) => {
     cleanup: vi.fn(),
   };
 });
-import { resolveDeployTarget, retiredModelWarning } from './deploy.js';
+import { GGUI_ASSETS_SKIPPED, resolveDeployTarget, retiredModelWarning } from './deploy.js';
 import {
   bindRegistry,
   defaultModelFor,
@@ -1664,14 +1664,13 @@ describe('deploy() — --max-pods rides the trigger body', () => {
   });
 });
 
-// The ggui asset push is a FULL-STATE replace on the server (cliApi
-// ggui-assets.ts), so a project with no `ggui` block must never push: that is
-// how guuey eject's first code deploy keeps the assets a console-built app
-// already has (eject leaves the template's block out).
-describe('deploy() — a project with no ggui block never pushes ggui assets', () => {
+// Up to 0.40.0 a code deploy stopped before the agent was sent whenever the `ggui` section's assets could not be pushed, so a
+// project that merely carried the section (every scaffold before 0.37.0) could not be deployed at all.
+describe('deploy() — the `ggui` section of guuey.json never stops a deploy', () => {
   let dir: string;
   let originalCwd: string;
   let fetchSpy: MockInstance<typeof fetch>;
+  let pushAnswer: () => Response | Promise<Response>;
 
   const pushCalls = (): string[] =>
     fetchSpy.mock.calls.map(([u]) => String(u)).filter((u) => u.includes('/ggui-assets/push'));
@@ -1693,7 +1692,7 @@ describe('deploy() — a project with no ggui block never pushes ggui assets', (
     vi.spyOn(console, 'log').mockImplementation(() => {});
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
-      if (url.includes('/ggui-assets/push')) return new Response(JSON.stringify({}), { status: 200 });
+      if (url.includes('/ggui-assets/push')) return pushAnswer();
       return codePlatform(input);
     });
   });
@@ -1704,22 +1703,64 @@ describe('deploy() — a project with no ggui block never pushes ggui assets', (
     vi.restoreAllMocks();
   });
 
-  it('★ no ggui block: the deploy reaches the trigger and sends no asset push', async () => {
+  const triggered = (): boolean => fetchSpy.mock.calls.some(([u]) => String(u).includes('/deploy/trigger'));
+
+  /** An older scaffold's project: the section, and the file it names unless told otherwise. */
+  function writeOldScaffold(withFile = true): void {
+    writeCodeProject(dir, { schema: '1', appId: 'app-1', agent: { mode: 'code' }, ggui: { configFile: './ggui/ggui.json' } });
+    if (!withFile) return;
+    mkdirSync(join(dir, 'ggui'));
+    writeFileSync(join(dir, 'ggui', 'ggui.json'), JSON.stringify({ gadgets: [] }));
+  }
+  const said = (line: string): number => vi.mocked(console.log).mock.calls.filter(([l]) => l === line).length;
+
+  it('★ no section: the deploy reaches the trigger, pushes nothing and says nothing', async () => {
     writeCodeProject(dir, { schema: '1', appId: 'app-1', agent: { mode: 'code' } });
 
     await deploy({ code: true });
 
-    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/deploy/trigger'))).toBe(true);
+    expect(triggered()).toBe(true);
     expect(pushCalls()).toEqual([]);
+    expect(said(GGUI_ASSETS_SKIPPED)).toBe(0);
   });
 
-  it('positive control: the same project WITH a ggui block pushes once', async () => {
-    writeCodeProject(dir, { schema: '1', appId: 'app-1', agent: { mode: 'code' }, ggui: { configFile: 'ggui.json' } });
-    writeFileSync(join(dir, 'ggui.json'), JSON.stringify({ gadgets: [] }));
+  const json = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status });
+  it.each<[string, () => Response | Promise<Response>]>([
+    ['a 500', json(500, { error: { code: 'INTERNAL', message: 'x' } })],
+    ['a 409', json(409, { error: { code: 'FEDERATION_PENDING', message: 'x' } })],
+    ['a 410 that is no JSON', () => new Response('gone', { status: 410 })],
+    ['the dormancy 501', json(501, { code: 'not-yet-supported', message: 'x' })],
+    ['no answer at all', () => Promise.reject(new TypeError('fetch failed'))],
+  ])('★ the push gets %s: deployed all the same, and said once', async (_name, answer) => {
+    pushAnswer = answer;
+    writeOldScaffold();
 
     await deploy({ code: true });
 
     expect(pushCalls()).toEqual(['https://api.guuey.test/apps/app-1/ggui-assets/push']);
+    expect(triggered()).toBe(true);
+    expect(said(GGUI_ASSETS_SKIPPED)).toBe(1);
+  });
+
+  it('★ the section names a file that is not there: deployed all the same, with no push', async () => {
+    writeOldScaffold(false);
+
+    await deploy({ code: true });
+
+    expect(pushCalls()).toEqual([]);
+    expect(triggered()).toBe(true);
+    expect(said(GGUI_ASSETS_SKIPPED)).toBe(1);
+  });
+
+  it('a push that lands is said as before', async () => {
+    pushAnswer = json(200, {});
+    writeOldScaffold();
+
+    await deploy({ code: true });
+
+    expect(triggered()).toBe(true);
+    expect(said('  ✓ ggui assets pushed')).toBe(1);
+    expect(said(GGUI_ASSETS_SKIPPED)).toBe(0);
   });
 });
 
