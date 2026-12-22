@@ -1847,10 +1847,8 @@ export async function appsByoUserErase(
 
   out.success(`Erase queued (wipeId: ${data.wipeId}, status: ${data.status})`);
   console.log('');
-  console.log(
-    '  queued; the memory wipe completes within ~15 minutes — check with --status;',
-  );
-  console.log('  thread/session deletion already completed with this command');
+  console.log('  Threads and sessions are deleted. Files and notes the agent saved are deleted separately.');
+  console.log('  Check that request with --status.');
 }
 
 /**
@@ -1883,10 +1881,11 @@ async function appsByoUserEraseStatus(
   }
 
   console.log(`  status: ${data.status}`);
+  console.log("  This isn't a confirmation that the files are gone.");
   if (data.requestedAt) console.log(`  requested at: ${data.requestedAt}`);
   if (typeof data.attempts === 'number') console.log(`  attempts: ${data.attempts}`);
   if (data.stuck) {
-    out.error('wipe appears stuck — contact support');
+    out.error('The file deletion looks stuck. Email support@guuey.com.');
   }
 }
 

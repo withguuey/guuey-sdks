@@ -515,15 +515,16 @@ Apps:
 
 App Admin (BYO-auth apps; owner or admin of the app's workspace, or a personal app's owner):
   apps byo-user erase [appId]   Erase one BYO end-user's app data (GDPR):
-                                 enqueues the durable-home memory wipe (done
-                                 within ~15 min) and synchronously deletes
-                                 their threads/sessions for this app.
-                                 Idempotent — re-running is safe.
+                                 deletes their threads and sessions for this
+                                 app now, and queues the deletion of files and
+                                 notes the agent saved about them.
+                                 Idempotent: re-running is safe.
     --sub <sub>                  The end-user's raw issuer sub (required)
   apps byo-user erase [appId] --status
-                                 Poll the erase state instead of enqueuing:
-                                 queued | done | none. stuck: true means
-                                 the wipe hasn't drained — contact support.
+                                 Show where the file-deletion request stands:
+                                 queued | done | none. It isn't a confirmation
+                                 that the files are gone. stuck: true means
+                                 email support@guuey.com.
     --sub <sub>                  The end-user's raw issuer sub (required)
   apps byo-user export [appId]  Export one BYO end-user's conversations in
                                  the app (data-access requests). Lists their

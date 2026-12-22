@@ -1786,9 +1786,9 @@ describe('appsByoUserErase', () => {
     const output = logSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n');
     expect(output).toContain('app-user-app1-byo_abc');
     expect(output).toContain('queued');
-    expect(output).toContain('~15 minutes');
-    expect(output).toContain('--status');
-    expect(output).toContain('thread/session deletion already completed with this command');
+    expect(output).toContain('Threads and sessions are deleted. Files and notes the agent saved are deleted separately.');
+    expect(output).toContain('Check that request with --status.');
+    expect(output).not.toMatch(/minute|hour/);
   });
 
   it('--json emits the raw erase response as JSON', async () => {
@@ -1839,7 +1839,7 @@ describe('appsByoUserErase', () => {
     await appsByoUserErase('app1', { sub: 'sub1', status: true });
 
     const output = logSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n');
-    expect(output).toContain('status: done');
+    expect(output).toContain("status: done\n  This isn't a confirmation that the files are gone.");
   });
 
   it('--status renders "status: queued" plus the requestedAt/attempts passthrough lines', async () => {
@@ -1880,8 +1880,7 @@ describe('appsByoUserErase', () => {
     await appsByoUserErase('app1', { sub: 'sub1', status: true });
 
     const printed = errSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n');
-    expect(printed).toContain('wipe appears stuck');
-    expect(printed).toContain('contact support');
+    expect(printed).toContain('The file deletion looks stuck. Email support@guuey.com.');
     const output = logSpy.mock.calls.map((c) => String(c[0] ?? '')).join('\n');
     expect(output).toContain('requested at: 2026-07-01T00:00:00.000Z');
     expect(output).toContain('attempts: 3');
