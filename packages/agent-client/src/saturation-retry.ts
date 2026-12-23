@@ -185,6 +185,9 @@ const MAX_SATURATION_RETRIES = 5;
  * reply sent the moment the previous answer ends then just goes through, and
  * a conversation that stays busy surfaces its refusal. It never fires
  * `onSaturationWait`, which speaks of capacity, not of this conversation.
+ * A sender that holds the message behind an earlier one itself says so
+ * ({@link InvokeRequest.onBusy}), and then nothing waits here: a wait by the
+ * clock would let a later message go first.
  * A `SESSION_BUSY` whose reason is `queue_full` is never retried: the
  * thread already holds its most waiting messages, all of them the reader's
  * own, and waiting a few seconds frees none of them.
@@ -245,6 +248,7 @@ export function withSaturationRetry(
           waitMs = retryDelayMs(err.retryAfterSeconds, SATURATION_FALLBACK_DELAY_SECONDS);
           options.onSaturationWait?.({ attempt: capacityRetries, totalAttempts: retries + 1, waitMs });
         } else if (err.code === AGENT_ERROR_CODES.SESSION_BUSY && !busyRetried && err.reason !== QUEUE_FULL_REASON) {
+          if (req.onBusy?.() === true) throw err;
           busyRetried = true;
           waitMs = retryDelayMs(err.retryAfterSeconds, SESSION_BUSY_FALLBACK_DELAY_SECONDS);
         } else if (err.code === AGENT_ERROR_CODES.DRAINING && !drainRetried) {

@@ -110,7 +110,7 @@ describe("useAgentInvoke — a refused send never reads as sent under the id its
     unmount();
   });
 
-  it("a send while a turn is in flight goes at once under the host-minted id (the per-thread queue), never read as failed", async () => {
+  it("a send while a turn is in flight goes under the host-minted id once the server has that turn (the per-thread queue), never read as failed", async () => {
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     const bodies: unknown[] = [];
@@ -119,8 +119,8 @@ describe("useAgentInvoke — a refused send never reads as sent under the id its
       generateId: () => "cmid-first",
       transport: async function* (req: InvokeRequest): AsyncGenerator<string> {
         bodies.push(req.body);
-        await held;
         yield 'event: session\ndata: {"threadId":"t-1"}\n\n';
+        await held;
         yield 'event: done\ndata: {"stopReason":"end_turn"}\n\n';
       },
     };
@@ -135,7 +135,6 @@ describe("useAgentInvoke — a refused send never reads as sent under the id its
       second = result.current.send(DIRECTIVE, { clientMessageId: "tap-busy" });
     });
     await waitFor(() => expect(bodies).toHaveLength(2));
-    expect(result.current.sendStates["tap-busy"]).toBe("sending");
     expect(bodies[1]).toMatchObject({ turnId: "tap-busy" });
     await act(async () => {
       release();

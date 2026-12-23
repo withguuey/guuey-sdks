@@ -11,10 +11,11 @@
 import { describe, expect, it } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { useAgentInvoke } from "./useAgentInvoke.js";
+import { withSaturationRetry } from "./saturation-retry.js";
 import { AGENT_ERROR_CODES, CLIENT_ERROR_CODES } from "./error-codes.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentResponseErrorFrom, type AgentResponseError, NOT_RUN_MESSAGE } from "./errors.js";
+import { agentResponseErrorFrom, AgentResponseError, NOT_RUN_MESSAGE } from "./errors.js";
 import type {
   AgentInvokeAdapters,
   AgentMessage,
@@ -451,5 +452,217 @@ describe("useAgentInvoke: the per-thread queue, client side", () => {
     await close(calls[0]);
     expect(shape(result.current.messages)).toEqual(["user:hello", "assistant:Hi."]);
     unmount();
+  });
+
+  describe("N-1, the order: a server without the queue, behind the retry every shipped transport wears", () => {
+    /** The stub server behind the real busy retry, whose waits the test ends by hand. */
+    function released(sent: ReturnType<typeof stubServer>) {
+      const waits: Array<() => void> = [];
+      const adapters: AgentInvokeAdapters = {
+        ...sent.adapters,
+        transport: withSaturationRetry(sent.adapters.transport, {
+          sleep: (_ms, signal) =>
+            new Promise<void>((resolve) => {
+              waits.push(resolve);
+              signal.addEventListener("abort", () => resolve(), { once: true });
+            }),
+        }),
+      };
+      return { adapters, waits };
+    }
+    const wordsOf = (channel: Channel | undefined): string => /"(?:text|input)":"([^"]*)"/.exec(JSON.stringify(channel?.body))?.[1] ?? "";
+    async function busyOn(channel: Channel | undefined): Promise<void> {
+      if (channel === undefined) throw new Error("no such request");
+      const busy = await refusal("session-busy.release-router.json");
+      await act(async () => {
+        channel.refuse(busy);
+        await settle();
+      });
+    }
+
+    it("a message sent while an earlier one waits out a busy refusal goes after it, never before", async () => {
+      const server = stubServer();
+      const { adapters, waits } = released(server);
+      const { calls } = server;
+      const { result, unmount } = hook(adapters);
+      await sendNow(() => result.current.send("one"));
+      await frames(calls[0], SESSION, text("1."));
+      await sendNow(() => result.current.send("two"));
+      await busyOn(calls[1]);
+      // Behind a running reply there is nothing to wait out by the clock: it goes when that reply ends.
+      expect(waits).toHaveLength(0);
+      expect(result.current.sendStates).toEqual({ "cmid-2": "waiting" });
+      await frames(calls[0], DONE);
+      await close(calls[0]);
+      expect(calls.map(wordsOf)).toEqual(["one", "two", "two"]);
+      await sendNow(() => result.current.send("three"));
+      expect(calls).toHaveLength(3);
+      expect(result.current.sendStates).toEqual({ "cmid-2": "sending", "cmid-3": "waiting" });
+      await frames(calls[2], SESSION, text("2."), DONE);
+      await close(calls[2]);
+      expect(calls.map(wordsOf)).toEqual(["one", "two", "two", "three"]);
+      await frames(calls[3], SESSION, text("3."), DONE);
+      await close(calls[3]);
+      expect(shape(result.current.messages)).toEqual(["user:one", "assistant:1.", "user:two", "assistant:2.", "user:three", "assistant:3."]);
+      expect(result.current.sendStates).toEqual({});
+      unmount();
+    });
+
+    it("the reply just ended and the server still says busy: that message waits by the clock, and a later one behind it", async () => {
+      const server = stubServer();
+      const { adapters, waits } = released(server);
+      const { calls } = server;
+      const { result, unmount } = hook(adapters);
+      await sendNow(() => result.current.send("one"));
+      await busyOn(calls[0]);
+      expect(waits).toHaveLength(1);
+      await sendNow(() => result.current.send("two"));
+      expect(calls).toHaveLength(1);
+      expect(result.current.sendStates).toEqual({ "cmid-1": "sending", "cmid-2": "waiting" });
+      await act(async () => {
+        waits[0]?.();
+        await settle();
+      });
+      await frames(calls[1], SESSION, text("1."), DONE);
+      await close(calls[1]);
+      expect(calls.map(wordsOf)).toEqual(["one", "one", "two"]);
+      unmount();
+    });
+
+    it("an earlier message refused for good lets the later one go, and both stay on the page", async () => {
+      const server = stubServer();
+      const { adapters } = released(server);
+      const { calls } = server;
+      const { result, unmount } = hook(adapters);
+      await sendNow(() => result.current.send("one"));
+      await frames(calls[0], SESSION, text("1."));
+      await sendNow(() => result.current.send("two"));
+      await busyOn(calls[1]);
+      await sendNow(() => result.current.send("three"));
+      expect(calls).toHaveLength(2);
+      await frames(calls[0], DONE);
+      await close(calls[0]);
+      await act(async () => {
+        calls[2]?.refuse(new Error("the connection was lost"));
+        await settle();
+      });
+      expect(calls.map(wordsOf)).toEqual(["one", "two", "two", "three"]);
+      expect(result.current.sendStates).toEqual({ "cmid-2": "failed", "cmid-3": "sending" });
+      expect(shape(result.current.messages)).toContain("user:two");
+      unmount();
+    });
+
+    it("taking back a waiting message lets the next one go in its place; Stop takes both back and sends neither", async () => {
+      const server = stubServer();
+      const { adapters } = released(server);
+      const { calls } = server;
+      const { result, unmount } = hook(adapters);
+      await sendNow(() => result.current.send("one"));
+      await frames(calls[0], SESSION, text("1."));
+      await sendNow(() => result.current.send("two"));
+      await busyOn(calls[1]);
+      await sendNow(() => result.current.send("three"));
+      await sendNow(() => result.current.send("four"));
+      await act(async () => {
+        expect(result.current.cancelWaiting("cmid-2")?.text).toBe("two");
+        await settle();
+      });
+      expect(calls).toHaveLength(2);
+      await frames(calls[0], DONE);
+      await close(calls[0]);
+      expect(calls.map(wordsOf)).toEqual(["one", "two", "three"]);
+      await frames(calls[2], SESSION, text("3."));
+      let taken: readonly { text: string }[] = [];
+      await act(async () => {
+        taken = result.current.abort();
+        await settle();
+      });
+      expect(taken.map((t) => t.text)).toEqual(["four"]);
+      expect(calls).toHaveLength(3);
+      unmount();
+    });
+
+    it("messages written while the first one waits out a full agent go in order, and into its conversation", async () => {
+      const server = stubServer();
+      const { adapters, waits } = released(server);
+      const { calls } = server;
+      const { result, unmount } = hook(adapters);
+      await sendNow(() => result.current.send("one"));
+      await act(async () => {
+        calls[0]?.refuse(new AgentResponseError("full", 503, AGENT_ERROR_CODES.POD_SATURATED, 15));
+        await settle();
+      });
+      expect(waits).toHaveLength(1);
+      await sendNow(() => result.current.send("two"));
+      await sendNow(() => result.current.send("three"));
+      expect(calls).toHaveLength(1);
+      expect(result.current.sendStates).toEqual({ "cmid-1": "sending", "cmid-2": "waiting", "cmid-3": "waiting" });
+      await act(async () => {
+        waits[0]?.();
+        await settle();
+      });
+      await frames(calls[1], SESSION, text("1."));
+      // The server has the first one: the second goes now, the third once the server has the second.
+      expect(calls.map(wordsOf)).toEqual(["one", "one", "two"]);
+      expect(JSON.stringify(calls[2]?.body)).toContain("t-1");
+      await frames(calls[2], sse("queued", { position: 1 }));
+      expect(calls.map(wordsOf)).toEqual(["one", "one", "two", "three"]);
+      unmount();
+    });
+
+    it("a first message refused as busy (another conversation is answering) does not make a queueing server one without", async () => {
+      const server = stubServer();
+      const { adapters, waits } = released(server);
+      const { calls } = server;
+      const { result, unmount } = hook(adapters);
+      await sendNow(() => result.current.send("one"));
+      await busyOn(calls[0]);
+      await act(async () => {
+        waits[0]?.();
+        await settle();
+      });
+      await frames(calls[1], SESSION, text("1."));
+      await sendNow(() => result.current.send("two"));
+      // The server has the first one, which still runs: the second goes at once, to be queued there.
+      expect(calls.map(wordsOf)).toEqual(["one", "one", "two"]);
+      unmount();
+    });
+
+    it("another app is another server: what the last one said about queueing is forgotten", async () => {
+      const server = stubServer();
+      const { adapters } = released(server);
+      const { calls } = server;
+      const { result, rerender, unmount } = renderHook(
+        ({ appId }: { appId: string }) => useAgentInvoke({ endpointUrl: "https://pod.example.com", appId, adapters, stallRecovery: false }),
+        { initialProps: { appId: "app-one" } },
+      );
+      await sendNow(() => result.current.send("one"));
+      await frames(calls[0], SESSION, text("1."));
+      await sendNow(() => result.current.send("two"));
+      await busyOn(calls[1]);
+      expect(result.current.sendStates).toEqual({ "cmid-2": "waiting" });
+      await act(async () => {
+        rerender({ appId: "app-two" });
+        await settle();
+      });
+      const before = calls.length;
+      await sendNow(() => result.current.send("three"));
+      await frames(calls[before], SESSION, text("3."));
+      await sendNow(() => result.current.send("four"));
+      expect(calls.slice(before).map(wordsOf)).toEqual(["three", "four"]);
+      unmount();
+    });
+
+    it("a server that queues still gets a message sent behind a reply at once", async () => {
+      const server = stubServer();
+      const { adapters } = released(server);
+      const { calls } = server;
+      const { result, unmount } = hook(adapters);
+      await sendNow(() => result.current.send("one"));
+      await frames(calls[0], SESSION, text("1."));
+      await sendNow(() => result.current.send("two"));
+      expect(calls.map(wordsOf)).toEqual(["one", "two"]);
+      unmount();
+    });
   });
 });
