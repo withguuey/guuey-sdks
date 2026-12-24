@@ -435,7 +435,7 @@ export async function test(
 
   if (!res.ok) {
     // Redact BEFORE the cut, so a token straddling the 400-char edge is never half-printed.
-    const body = redactCaller(refusalText ?? '', caller);
+    const body = redactCaller(refusalLine(refusalText ?? ''), caller);
     const afterRetries = retries > 0 ? ` (after ${retries} ${retries === 1 ? 'retry' : 'retries'})` : '';
     out.error(`Invoke failed: HTTP ${res.status} ${res.statusText}${afterRetries}${body ? ` — ${body.slice(0, 400)}` : ''}`);
     process.exit(1);
@@ -545,6 +545,8 @@ export function buildInvokeRequest(
  *   - `POD_SATURATED`: the pod's concurrent-turn cap (`Retry-After` 15 s);
  *   - `WORKER_POD_RESOURCE_EXHAUSTED`: the app's worker pods have no free slot
  *     for the turn yet, the same capacity answer (guuey#2605).
+ * A 409 `SESSION_BUSY` (the conversation is still answering a message) is waited out the same way ({@link invokeRetryWait}),
+ * except when its reason is `queue_full`: waiting a few seconds frees none of the messages already waiting there.
  * `DRAINING` is not here: the refusing pod is shutting down and a re-send goes
  * to the same URL (the SDK's `withSaturationRetry` makes the same call). Any
  * other refusal is printed and exits 1, as before.
@@ -577,16 +579,27 @@ function retryAfterSeconds(header: string | null): number | undefined {
   return Number.isSafeInteger(seconds) ? seconds : undefined;
 }
 
-/** The refusal envelope's `code` (`{ code, message }`), or `undefined` for any other body. */
-function refusalCode(bodyText: string): string | undefined {
+/** The refusal envelope (`{ code, message, reason? }`), or `undefined` for a body with no string `code`. */
+function readRefusal(bodyText: string): { code: string; message?: string; reason?: string } | undefined {
   const body = parseJson(bodyText);
-  if (typeof body !== 'object' || body === null || !('code' in body)) return undefined;
-  return typeof body.code === 'string' ? body.code : undefined;
+  if (typeof body !== 'object' || body === null || !('code' in body) || typeof body.code !== 'string') return undefined;
+  return {
+    code: body.code,
+    ...('message' in body && typeof body.message === 'string' ? { message: body.message } : {}),
+    ...('reason' in body && typeof body.reason === 'string' ? { reason: body.reason } : {}),
+  };
+}
+
+/** A refusal as one readable line: `CODE: its sentence`, or the body as it came when it is not that envelope. */
+export function refusalLine(bodyText: string): string {
+  const refusal = readRefusal(bodyText);
+  return refusal?.message !== undefined ? `${refusal.code}: ${refusal.message}` : bodyText;
 }
 
 /**
  * Whether to wait and send the turn again after a refused invoke, and for how
- * long: only a 503 whose code is one of {@link INVOKE_RETRY_CODES}, waiting
+ * long: only a 503 whose code is one of {@link INVOKE_RETRY_CODES}, or a 409
+ * `SESSION_BUSY` that is not `queue_full`, waiting
  * its `Retry-After` (else 5 s, never more than 30 s), and only while the wait
  * ends inside {@link INVOKE_RETRY_BUDGET_MS}. `undefined` means print the
  * refusal and stop. Exported for unit test.
@@ -597,9 +610,13 @@ export function invokeRetryWait(refusal: {
   retryAfter: string | null;
   elapsedMs: number;
 }): { code: string; waitMs: number } | undefined {
-  if (refusal.status !== 503) return undefined;
-  const code = refusalCode(refusal.bodyText);
-  if (code === undefined || !INVOKE_RETRY_CODES.includes(code)) return undefined;
+  const envelope = readRefusal(refusal.bodyText);
+  if (envelope === undefined) return undefined;
+  const { code, reason } = envelope;
+  const waits =
+    (refusal.status === 503 && INVOKE_RETRY_CODES.includes(code)) ||
+    (refusal.status === 409 && code === 'SESSION_BUSY' && reason !== 'queue_full');
+  if (!waits) return undefined;
   const seconds = Math.min(retryAfterSeconds(refusal.retryAfter) ?? INVOKE_RETRY_FALLBACK_SECONDS, INVOKE_RETRY_MAX_WAIT_SECONDS);
   const waitMs = seconds * 1000;
   if (refusal.elapsedMs + waitMs > INVOKE_RETRY_BUDGET_MS) return undefined;
@@ -644,7 +661,7 @@ export async function sendInvoke(
     });
     if (wait === undefined) return { res, refusalText, retries };
     retries += 1;
-    note(`  [retry] HTTP 503 ${wait.code}: sending again in ${wait.waitMs / 1000}s (retry ${retries})`);
+    note(`  [retry] HTTP ${res.status} ${wait.code}: sending again in ${wait.waitMs / 1000}s (retry ${retries})`);
     await sleep(wait.waitMs);
   }
 }

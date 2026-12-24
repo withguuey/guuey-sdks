@@ -33,6 +33,7 @@ import {
   GUEST_HEADER_NAME,
   INVOKE_RETRY_BUDGET_MS,
   invokeRetryWait,
+  refusalLine,
   MAX_BEARER_BYTES,
   POD_STREAM_EVENTS,
   readBearer,
@@ -823,13 +824,13 @@ describe('guuey test --bearer-stdin — the command end to end (guuey#2719)', ()
     expect(printed.join('\n')).not.toContain('No visitor identity saved');
   });
 
-  it("the wrong kind of token (an ID token on the guuey pool): the pod's refusal is printed verbatim and the run exits 1", async () => {
+  it("the wrong kind of token (an ID token on the guuey pool): the pod's own sentence is printed and the run exits 1", async () => {
     const refusal = { code: 'UNAUTHORIZED', message: 'Invalid or unverifiable bearer token: Token use not allowed: id' };
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify(refusal), { status: 401, statusText: 'Unauthorized' }));
     await expect(
       testCommand('hello', { url: 'https://pod.example', 'bearer-stdin': true }, { stdin: stdinOf([PLANT]) }),
     ).rejects.toThrow(ExitSignal);
-    expect(printed.join('\n')).toContain(`Invoke failed: HTTP 401 Unauthorized — ${JSON.stringify(refusal)}`);
+    expect(printed.join('\n')).toContain(`Invoke failed: HTTP 401 Unauthorized — UNAUTHORIZED: ${refusal.message}`);
   });
 
   it('a terminal on stdin is refused before any network call', async () => {
@@ -968,10 +969,23 @@ describe('invokeRetryWait / sendInvoke: the pre-admission refusals are waited ou
 
   it('never retries DRAINING, another code, a code-less 503, or the same code on another status', () => {
     expect(wait('DRAINING', '1')).toBeUndefined();
-    expect(wait('SESSION_BUSY', '5', 0, 409)).toBeUndefined();
+    expect(wait('SESSION_CONFLICT', '5', 0, 409)).toBeUndefined();
+    expect(wait('SESSION_BUSY', '5', 0, 503)).toBeUndefined();
     expect(wait('EXECUTION_UNPLACED', '30')).toBeUndefined();
     expect(wait('SESSION_UNAVAILABLE', '1', 0, 500)).toBeUndefined();
     expect(invokeRetryWait({ status: 503, bodyText: '<html>no ready pod</html>', retryAfter: '1', elapsedMs: 0 })).toBeUndefined();
+  });
+
+  it('waits out a conversation that is still answering, but not a full wait list', () => {
+    const busy = (extra: object) => invokeRetryWait({ status: 409, bodyText: JSON.stringify({ code: 'SESSION_BUSY', message: 'm', ...extra }), retryAfter: '5', elapsedMs: 0 });
+    expect(busy({})).toEqual({ code: 'SESSION_BUSY', waitMs: 5000 });
+    expect(busy({ reason: 'active' })).toEqual({ code: 'SESSION_BUSY', waitMs: 5000 });
+    expect(busy({ reason: 'queue_full' })).toBeUndefined();
+  });
+
+  it('a refusal reads as its code and sentence; any other body stays as it came', () => {
+    expect(refusalLine('{"code":"SESSION_BUSY","message":"Try again.","reason":"active"}')).toBe('SESSION_BUSY: Try again.');
+    for (const body of ['', '<html>no ready pod</html>', '{"code":"X"}', '{"code":5,"message":"m"}', '{"error":"m"}', 'null', '[]']) expect(refusalLine(body)).toBe(body);
   });
 
   it('stops when the wait would end past the budget', () => {
@@ -1067,6 +1081,17 @@ describe('invokeRetryWait / sendInvoke: the pre-admission refusals are waited ou
       expect(fetchSpy).toHaveBeenCalledTimes(3);
       expect(errors.filter((l) => l.includes('[retry]'))).toHaveLength(2);
       expect(process.exit).not.toHaveBeenCalled();
+    });
+
+    it('a busy conversation (409) is waited out too, and the wait names its status', async () => {
+      fetchSpy.mockResolvedValueOnce(refused('SESSION_BUSY', '1', 409)).mockResolvedValueOnce(
+        new Response(sseStream([frame('session', { sessionId: 't-r', threadId: 't-r' }), frame('done', { stopReason: 'end_turn' })]), { status: 200 }),
+      );
+      const run = testCommand('hello', { url: 'https://pod.example' });
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(run).resolves.toBeUndefined();
+      expect(fetchSpy.mock.calls[1]?.[1]?.body).toBe(fetchSpy.mock.calls[0]?.[1]?.body);
+      expect(errors).toContain('  [retry] HTTP 409 SESSION_BUSY: sending again in 1s (retry 1)');
     });
 
     it('any other refusal still exits 1 at once, with no retry', async () => {
