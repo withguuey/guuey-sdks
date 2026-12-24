@@ -74,6 +74,35 @@ async function turn(store: ThreadStore, turnId: string, state: JsonValue | undef
   });
 }
 
+describe("ThreadStore.appendFold stamps when the turn started", () => {
+  const STARTED = "2026-10-01T00:00:00.000Z";
+  const appendTurn = (store: ThreadStore, turnId: string, turnStartedAt?: string) =>
+    store.appendFold({
+      threadId: "t1",
+      userId: "g_abc",
+      fold: fold(turnId, { step: turnId }, []),
+      clientMessageIdBase: `cmid_${turnId}`,
+      ...(turnStartedAt !== undefined ? { turnStartedAt } : {}),
+    });
+
+  it("stores the start it is given, beside its own later write time", async () => {
+    const { store } = await setup();
+    await appendTurn(store, "turn1", STARTED);
+    const snap = await store.getSnapshot("t1");
+    expect(snap?.turnStartedAt).toBe(STARTED);
+    expect(snap?.updatedAt).not.toBe(STARTED);
+  });
+
+  it("a turn that does not say leaves no start, not even the last turn's", async () => {
+    const { store } = await setup();
+    await appendTurn(store, "turn1", STARTED);
+    await appendTurn(store, "turn2");
+    const snap = await store.getSnapshot("t1");
+    expect(snap?.lastTurnId).toBe("turn2");
+    expect(snap !== undefined && "turnStartedAt" in snap).toBe(false);
+  });
+});
+
 describe("ThreadStore.appendFold plans the snapshot with the rows (guuey#2120)", () => {
   it("a state carrying Number('12345678901234567890') lands its rows AND a snapshot, and the next turn sees a state", async () => {
     const { mem, store } = await setup();

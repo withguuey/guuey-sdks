@@ -309,6 +309,7 @@ export function readThreadSnapshotRow(value: unknown): ThreadSnapshotRow | undef
   const split = splitStoredThreadMemory(memory.data);
   const carriedThreadMemory = [...carried, ...split.carriedThreadMemory];
   const lastTurnId = optString(value, "lastTurnId");
+  const turnStartedAt = optString(value, "turnStartedAt");
   return {
     threadId,
     userId,
@@ -316,6 +317,7 @@ export function readThreadSnapshotRow(value: unknown): ThreadSnapshotRow | undef
     threadMemory: split.threadMemory,
     ...(value.carriedThreadMemory !== undefined || carriedThreadMemory.length > 0 ? { carriedThreadMemory } : {}),
     ...(lastTurnId !== undefined ? { lastTurnId } : {}),
+    ...(turnStartedAt !== undefined ? { turnStartedAt } : {}),
     updatedAt,
   };
 }

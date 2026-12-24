@@ -231,6 +231,14 @@ export interface AppendFoldInput {
    */
   priorWorkingState?: JsonValue;
   /**
+   * When this turn started, exactly as `Date.toISOString()` writes it, e.g.
+   * `2026-10-01T00:00:00.000Z` (the hosted store refuses any other form),
+   * stored on the snapshot
+   * ({@link ThreadSnapshotRow.turnStartedAt}). Leave it out when it is not
+   * known; never pass the time of the write.
+   */
+  turnStartedAt?: string;
+  /**
    * guuey#1794: what to store when a row of this turn cannot be stored even
    * with its tool-call values elided: it does not fit the store's row budget,
    * or it carries a number the store cannot hold. Given, the turn is stored
@@ -756,6 +764,7 @@ export class ThreadStore {
           updatedAt: provisionalAt,
           ...(fold.state !== undefined ? { workingState: fold.state } : {}),
           ...(lastTurnId ? { lastTurnId } : {}),
+          ...(input.turnStartedAt !== undefined ? { turnStartedAt: input.turnStartedAt } : {}),
         },
         ...(input.priorWorkingState !== undefined ? { priorWorkingState: input.priorWorkingState } : {}),
         ...(input.priorThreadMemory !== undefined ? { priorThreadMemory: input.priorThreadMemory } : {}),

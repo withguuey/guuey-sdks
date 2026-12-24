@@ -184,6 +184,7 @@ const SNAPSHOT: ThreadSnapshotRow = {
   threadMemory: [{ scope: "thread", key: "k", value: "v1" }],
   carriedThreadMemory: [{ scope: "team", key: "plan", value: { tier: "pro" } }],
   lastTurnId: "turn-1",
+  turnStartedAt: "2026-08-17T00:00:02.000Z",
   updatedAt: "2026-08-17T00:00:04.000Z",
 };
 
@@ -281,7 +282,7 @@ describe("HttpThreadPersistence — every answer is read, never assumed (guuey#2
     const { fetch } = scripted([
       ok({ ...THREAD, sealIntervals: null, closedAt: 5, lastMessagePreviewSeq: "2" }),
       ok([{ ...MESSAGE, text: null, turnOrigin: "voice", clientClass: 1, inputKind: "audio", tapLabels: "Yes", event: { type: "poll" } }]),
-      ok({ threadId: "t1", userId: "byo_x", threadMemory: [], updatedAt: "2026-08-17T00:00:04.000Z", lastTurnId: 9 }),
+      ok({ threadId: "t1", userId: "byo_x", threadMemory: [], updatedAt: "2026-08-17T00:00:04.000Z", lastTurnId: 9, turnStartedAt: 7 }),
     ]);
     const c = client(fetch);
     expect(await c.getThread("t1")).toEqual(THREAD);

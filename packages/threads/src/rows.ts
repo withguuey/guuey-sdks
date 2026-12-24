@@ -297,6 +297,13 @@ export interface ThreadSnapshotRow {
    */
   carriedThreadMemory?: JsonValue[];
   lastTurnId?: string;
+  /**
+   * When the turn that wrote this snapshot STARTED, exactly as `Date.toISOString()` writes it, e.g.
+   * `2026-10-01T00:00:00.000Z`: the hosted store refuses any other form. For a run that took follow-ups while it was
+   * live, its first turn. An erase compares it with the time it was asked, so a turn that read the old memory cannot
+   * bring it back. Absent = the writer did not say (`updatedAt` alone is known), never "just now".
+   */
+  turnStartedAt?: string;
   updatedAt: string;
 }
 
