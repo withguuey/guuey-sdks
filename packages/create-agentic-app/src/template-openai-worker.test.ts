@@ -350,7 +350,7 @@ describe("one dead MCP server costs its own tools, never the turn (guuey#3955)",
       expect(await h.handler(invokeWith(undefined), emit)).toBe("ok");
       expect(h.attached.at(-1)).toEqual(["todo"]);
       expect(h.runOptions.at(-1)?.toolNotFoundBehavior).toBe("return_error_to_model");
-      expect(stderr.mock.calls.map(([line]) => String(line))).toEqual(['[guuey] MCP server "ggui" not connected: HTTP 410\n']);
+      expect(stderr.mock.calls.map(([line]) => String(line))).toEqual(['[guuey] MCP server "ggui" not connected: refused (HTTP 410)\n']);
     } finally {
       h.dead.clear();
       stderr.mockRestore();

@@ -234,7 +234,7 @@ export {
   MCP_SERVER_DEADLINE_MS,
   McpDeadlineError,
   connectUsableMcpServers,
-  mcpFailureReason,
+  mcpFailureKind,
   withMcpDeadline,
   type UsableMcpServer,
   type UsableMcpServersOptions,

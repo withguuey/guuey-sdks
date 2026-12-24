@@ -75,7 +75,7 @@ import {
   contextCapabilities,
   MCP_SERVER_DEADLINE_MS,
   McpDeadlineError,
-  mcpFailureReason,
+  mcpFailureKind,
   withMcpDeadline,
   type CredentialFile,
   type Emitter,
@@ -180,6 +180,9 @@ interface AdkModule {
   LLMRegistry: AdkModelRegistry;
   /** The base model class: a builder-constructed model is an instance of it (counted, guuey#2139). */
   BaseLlm: abstract new (...args: never[]) => AdkLlm;
+  /** The ADK's logger (absent before the root exported it). */
+  getLogger?: () => AdkLogger;
+  setLogger?: (logger: AdkLogger | null) => void;
   InMemoryRunner: new (params: { agent: AdkAgent }) => AdkRunner;
   MCPToolset: new (
     connectionParams: {
@@ -194,6 +197,35 @@ interface AdkModule {
      */
     toolFilter?: (tool: { readonly name: string }) => boolean,
   ) => unknown;
+}
+
+/** The ADK's `Logger`, as this host wraps it. */
+export interface AdkLogger {
+  log(level: number, ...args: unknown[]): void;
+  debug(...args: unknown[]): void;
+  info(...args: unknown[]): void;
+  warn(...args: unknown[]): void;
+  error(...args: unknown[]): void;
+  setLogLevel(level: number): void;
+}
+
+const ADK_TRANSPORT_ERROR = "MCP transport error: ";
+
+/** The ADK's own line for a failing MCP connection says what went wrong in the same fixed words as this host's lines. */
+export function shortenAdkTransportErrors(adk: Pick<AdkModule, "getLogger" | "setLogger">): void {
+  if (adk.getLogger === undefined || adk.setLogger === undefined) return;
+  const inner = adk.getLogger();
+  adk.setLogger({
+    log: (level, ...args) => inner.log(level, ...args),
+    debug: (...args) => inner.debug(...args),
+    info: (...args) => inner.info(...args),
+    warn: (...args) => inner.warn(...args),
+    error: (first, ...rest) => {
+      if (typeof first === "string" && first.startsWith(ADK_TRANSPORT_ERROR)) inner.error(ADK_TRANSPORT_ERROR + mcpFailureKind(first));
+      else inner.error(first, ...rest);
+    },
+    setLogLevel: (level) => inner.setLogLevel(level),
+  });
 }
 
 /** Opaque agent handle — constructed here (no-code) or by the dev (graceful). */
@@ -305,8 +337,8 @@ export function buildToolsets(
  * stream through `onerror`, which the ADK logs at ERROR ("MCP transport
  * error: … AbortError" ×N before every model round). On prod that noise was
  * once read as "the agent ran toolless". This wrapper rides the ADK's own
- * per-round `getTools()` (no extra listing round, no extra close-noise) and
- * writes, once per server per turn, how many tools attached; a server whose
+ * per-round `getTools()` (no extra listing round, no extra close-noise). In a
+ * turn's first round it asks all servers side by side. It writes, once per server per turn, how many tools attached; a server whose
  * listing fails, or takes longer than `deadlineMs`, is NAMED once and answers
  * no tools, so it costs its own tools and never the turn (guuey#3955: the ADK
  * itself ends the turn). Toolsets without `getTools` pass through untouched.
@@ -316,6 +348,10 @@ export function instrumentToolsets(
   write: (line: string) => void,
   deadlineMs: number = MCP_SERVER_DEADLINE_MS,
 ): unknown[] {
+  type ListTools = (args: unknown[]) => Promise<unknown>;
+  const lists: ListTools[] = [];
+  /** The turn's first round, started for every server at its first call: the ADK asks them one after another. */
+  let firstRound: Map<ListTools, Promise<unknown>> | undefined;
   return entries.map(({ name, toolset }) => {
     if (typeof toolset !== "object" || toolset === null) return toolset;
     const original = (toolset as { getTools?: unknown }).getTools;
@@ -324,13 +360,14 @@ export function instrumentToolsets(
     let announced = false;
     let failed = false;
     let silent = false;
-    const wrapped = async function (this: unknown, ...args: unknown[]): Promise<unknown> {
+    /** Never rejects. */
+    const list: ListTools = async (args) => {
       if (silent) return []; // it did not answer in time: never wait for it twice in one turn
       let tools: unknown;
       try {
         tools = await withMcpDeadline(listTools.apply(toolset, args), deadlineMs);
       } catch (err) {
-        if (!failed) write(`[guuey] MCP toolset "${name}" listTools FAILED: ${mcpFailureReason(err)}`);
+        if (!failed) write(`[guuey] MCP toolset "${name}" listTools FAILED: ${mcpFailureKind(err)}`);
         failed = true;
         silent = err instanceof McpDeadlineError;
         return [];
@@ -340,6 +377,13 @@ export function instrumentToolsets(
         write(`[guuey] MCP tools attached: ${name} (${Array.isArray(tools) ? tools.length : "?"})`);
       }
       return tools;
+    };
+    lists.push(list);
+    const wrapped = (...args: unknown[]): Promise<unknown> => {
+      firstRound ??= new Map(lists.map((each) => [each, each(args)]));
+      const started = firstRound.get(list);
+      firstRound.delete(list);
+      return started ?? list(args);
     };
     Object.defineProperty(toolset, "getTools", { value: wrapped, configurable: true, writable: true });
     return toolset;
@@ -541,10 +585,13 @@ export function createRunner(hostBoot: HostBoot = {}, deps: AdkRunnerDeps = {}):
           if (legacyEnvKey !== undefined) process.env[LEGACY_GEMINI_KEY_ENV] = legacyEnvKey;
           // Single-copy rule: the SDK comes from the AGENT's own tree.
           const adk = await load(entryPath);
+          shortenAdkTransportErrors(adk);
           const exported = await loadAgentEntry(entryPath);
           return { adk, exported, entryPath };
         }
-        return { adk: await load(), exported: undefined };
+        const adk = await load();
+        shortenAdkTransportErrors(adk);
+        return { adk, exported: undefined };
       })();
       let adk: AdkModule;
       let exported: unknown;

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { connectUsableMcpServers, mcpFailureReason, type UsableMcpServer } from "./mcp-survive.js";
+import { McpDeadlineError, connectUsableMcpServers, mcpFailureKind, type UsableMcpServer } from "./mcp-survive.js";
 
 interface Tool {
   name: string;
@@ -40,9 +40,9 @@ describe("connectUsableMcpServers", () => {
     for (const bad of [gone, silent, throws]) expect(bad.close).toHaveBeenCalledTimes(1);
     expect(good.close).not.toHaveBeenCalled();
     expect(lines.sort()).toEqual([
-      'MCP server "gone" not connected: HTTP 410 gone',
-      'MCP server "silent" not connected: no answer within 30 ms',
-      'MCP server "throws" not connected: at once',
+      'MCP server "gone" not connected: refused (HTTP 410)',
+      'MCP server "silent" not connected: no answer in time',
+      'MCP server "throws" not connected: other error',
     ]);
   });
 
@@ -80,7 +80,7 @@ describe("connectUsableMcpServers", () => {
     up = false;
     expect(await usable!.listTools()).toEqual([]);
     expect(await usable!.listTools()).toEqual([]);
-    expect(lines).toEqual(['MCP server "dying" did not list its tools: HTTP 410 gone']);
+    expect(lines).toEqual(['MCP server "dying" did not list its tools: refused (HTTP 410)']);
     up = true;
     expect(await usable!.listTools()).toEqual([{ name: "t" }]);
   });
@@ -92,7 +92,7 @@ describe("connectUsableMcpServers", () => {
     expect(await usable!.listTools()).toEqual([]);
     expect(await usable!.listTools()).toEqual([]);
     expect(listTools).toHaveBeenCalledTimes(1); // not waited for twice
-    expect(lines).toEqual(['MCP server "s" did not list its tools: no answer within 20 ms']);
+    expect(lines).toEqual(['MCP server "s" did not list its tools: no answer in time']);
   });
 
   it("works without any server", async () => {
@@ -100,10 +100,34 @@ describe("connectUsableMcpServers", () => {
   });
 });
 
-describe("mcpFailureReason", () => {
-  it("is one short line without an address", () => {
-    expect(mcpFailureReason(new Error("fetch https://relay.example/cap/s3cret?x=1 failed\nat x"))).toBe("fetch <address> failed at x");
-    expect(mcpFailureReason("plain")).toBe("plain");
-    expect(mcpFailureReason(new Error("a".repeat(5000))).length).toBeLessThan(210);
+describe("mcpFailureKind", () => {
+  const withCause = (message: string, code: string) => Object.assign(new TypeError(message), { cause: Object.assign(new Error("x"), { code }) });
+
+  it.each<[string, unknown, string]>([
+    ["a status on the error", Object.assign(new Error("gone"), { code: 410 }), "refused (HTTP 410)"],
+    ["a status in the text", new Error("Error POSTing to endpoint: gone (HTTP 410)"), "refused (HTTP 410)"],
+    ["401", Object.assign(new Error("x"), { status: 401 }), "not signed in or not allowed (HTTP 401)"],
+    ["503", new Error("(HTTP 503)"), "server error (HTTP 503)"],
+    ["no such address", withCause("fetch failed", "ENOTFOUND"), "address not found"],
+    ["nobody there", withCause("fetch failed", "ECONNREFUSED"), "could not connect"],
+    ["a certificate", withCause("fetch failed", "CERT_HAS_EXPIRED"), "certificate problem"],
+    ["the SDK's own timeout", new Error("Version negotiation probe timed out after 5000ms"), "no answer in time"],
+    ["our deadline", new McpDeadlineError("no answer within 20 ms"), "no answer in time"],
+    ["not JSON", new SyntaxError("Unexpected token < in JSON at position 0"), "answer not understood"],
+    ["fetch failed and nothing else", new TypeError("fetch failed"), "could not connect"],
+    ["a string", "something", "other error"],
+    ["nothing", undefined, "other error"],
+  ])("%s", (_name, error, kind) => {
+    expect(mcpFailureKind(error)).toBe(kind);
+  });
+
+  it("never repeats the error's own text", () => {
+    const words = ["someone@example.com", "abcdef0123456789", "Authorization"];
+    const text = `${words[2]}: Bearer ${words[1]} for ${words[0]}`;
+    expect(mcpFailureKind(new Error(text))).toBe("other error");
+    for (const prefix of ["(HTTP 400) ", "timed out ", "JSON "]) {
+      const kind = mcpFailureKind(new Error(prefix + text));
+      for (const word of words) expect(kind).not.toContain(word);
+    }
   });
 });

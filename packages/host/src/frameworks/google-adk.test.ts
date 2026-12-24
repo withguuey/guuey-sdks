@@ -19,6 +19,8 @@ import {
   loadAdk,
   runAdkTurn,
   instrumentToolsets,
+  shortenAdkTransportErrors,
+  type AdkLogger,
 } from './google-adk.js';
 
 // ── fakes ────────────────────────────────────────────────────────────────────
@@ -375,6 +377,35 @@ describe("StreamingMode.SSE is the string the structural slice passes (guuey#657
 // once inferred from noise on prod. The wrapper rides the ADK's own
 // `getTools()` (called per model round) — no extra listing round — and says,
 // once per server per turn, how many tools attached; a failing server is named.
+describe("shortenAdkTransportErrors", () => {
+  it("rewrites the ADK's transport line and passes every other call on unchanged", () => {
+    const calls: unknown[][] = [];
+    const record = (method: string) => (...args: unknown[]) => void calls.push([method, ...args]);
+    let logger: AdkLogger = { log: record("log"), debug: record("debug"), info: record("info"), warn: record("warn"), error: record("error"), setLogLevel: record("setLogLevel") };
+    shortenAdkTransportErrors({ getLogger: () => logger, setLogger: (next) => void (logger = next!) });
+    logger.error("MCP transport error: Error POSTing to endpoint: some text (HTTP 410)");
+    logger.error("another error", { a: 1 });
+    logger.warn("w");
+    logger.info("i");
+    logger.debug("d");
+    logger.log(2, "l");
+    logger.setLogLevel(1);
+    expect(calls).toEqual([
+      ["error", "MCP transport error: refused (HTTP 410)"],
+      ["error", "another error", { a: 1 }],
+      ["warn", "w"],
+      ["info", "i"],
+      ["debug", "d"],
+      ["log", 2, "l"],
+      ["setLogLevel", 1],
+    ]);
+  });
+
+  it("does nothing on an ADK without those exports", () => {
+    expect(() => shortenAdkTransportErrors({})).not.toThrow();
+  });
+});
+
 describe("instrumentToolsets (guuey#983)", () => {
   it("logs one 'tools attached' line per server on the FIRST successful listing, not on later rounds", async () => {
     const lines: string[] = [];
@@ -406,7 +437,7 @@ describe("instrumentToolsets (guuey#983)", () => {
     ];
     expect(await wrapped.getTools()).toEqual([]);
     expect(await wrapped.getTools()).toEqual([]);
-    expect(lines).toEqual(['[guuey] MCP toolset "guuey-memory" listTools FAILED: fetch <address> failed']);
+    expect(lines).toEqual(['[guuey] MCP toolset "guuey-memory" listTools FAILED: other error']);
   });
 
   it("does not wait for a server that never answers", async () => {
@@ -424,7 +455,45 @@ describe("instrumentToolsets (guuey#983)", () => {
     expect(await wrapped.getTools()).toEqual([]);
     expect(await wrapped.getTools()).toEqual([]);
     expect(calls).toBe(1);
-    expect(lines).toEqual(['[guuey] MCP toolset "slow" listTools FAILED: no answer within 20 ms']);
+    expect(lines).toEqual(['[guuey] MCP toolset "slow" listTools FAILED: no answer in time']);
+  });
+
+  it("asks every server at once in the turn's first round, so silent servers do not add up", async () => {
+    const asked: string[] = [];
+    const contexts: unknown[] = [];
+    const silent = (name: string) => ({
+      name,
+      toolset: {
+        getTools: (context: unknown) => {
+          asked.push(name);
+          contexts.push(context);
+          return new Promise<unknown[]>(() => undefined);
+        },
+      },
+    });
+    const good = {
+      name: "good",
+      toolset: {
+        getTools: async (context: unknown) => {
+          asked.push("good");
+          contexts.push(context);
+          return [{ name: "t" }];
+        },
+      },
+    };
+    const wrapped = instrumentToolsets([silent("a"), silent("b"), silent("c"), good], () => undefined, 60) as { getTools: (context: unknown) => Promise<unknown[]> }[];
+    const context = { turn: 1 };
+    const started = Date.now();
+    const first = wrapped[0]!.getTools(context);
+    expect(asked).toEqual(["a", "b", "c", "good"]);
+    const listed = [await first];
+    for (const toolset of wrapped.slice(1)) listed.push(await toolset.getTools(context)); // one after another, as the ADK does
+    expect(listed).toEqual([[], [], [], [{ name: "t" }]]);
+    expect(Date.now() - started).toBeLessThan(150); // one deadline, not three
+    expect(contexts.every((seen) => seen === context)).toBe(true);
+    // Later rounds ask again, one server per call, and never the silent ones.
+    for (const toolset of wrapped) await toolset.getTools(context);
+    expect(asked).toEqual(["a", "b", "c", "good", "good"]);
   });
 
   it("offers the tools again once the server lists them again", async () => {
