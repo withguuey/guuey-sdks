@@ -100,6 +100,36 @@ describe('guuey deployments list: the refusal line', () => {
   });
 });
 
+describe('guuey deployments list: a refused call says why', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const refusedWith = async (response: Response): Promise<string> => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
+    await expect(deploymentsList({})).rejects.toThrow('exit 1');
+    return errors.mock.calls.map((args) => args.map(String).join(' ')).join('\n');
+  };
+
+  it("prints the API's code and message, never [object Object]", async () => {
+    const said = await refusedWith(jsonResponse(401, { error: { code: 'UNAUTHENTICATED', message: 'Sign in again.' } }));
+    expect(said).toContain('UNAUTHENTICATED: Sign in again.');
+    expect(said).not.toContain('[object Object]');
+  });
+
+  it("names both possibilities on the app door's 404", async () => {
+    const said = await refusedWith(jsonResponse(404, { error: { code: 'NOT_FOUND', message: 'App not found' } }));
+    expect(said).toContain('App app-1 was not found, or this account is not allowed to see the deployments of it.');
+  });
+
+  it('falls back to the status when the answer is not JSON', async () => {
+    expect(await refusedWith(new Response('<html>', { status: 503 }))).toContain('Failed: HTTP 503');
+  });
+});
+
 describe('guuey status: the current build carries the refusal line', () => {
   let logs: string[];
 

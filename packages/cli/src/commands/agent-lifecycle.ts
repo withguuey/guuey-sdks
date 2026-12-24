@@ -66,8 +66,8 @@ async function lifecycleRequest(
   });
 
   if (!res.ok) {
-    const data = (await res.json().catch(() => ({}))) as Record<string, string>;
-    out.error(data.error ?? `${action} failed: HTTP ${res.status}`);
+    const body: unknown = await res.json().catch(() => null);
+    out.error(out.appApiErrorMessage(res.status, body, appId, action, `${action} failed: HTTP ${res.status}`));
     process.exit(1);
   }
 
