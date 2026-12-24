@@ -135,7 +135,7 @@ describe("useAgentInvoke status lifecycle", () => {
     unmount();
   });
 
-  it("a second send while a turn is in flight goes at once and waits its turn (the per-thread queue)", async () => {
+  it("a second send before the server has the first waits here for it (the per-thread queue)", async () => {
     const { adapters, feed } = gatedAdapters();
     const { result, unmount } = renderHook(() =>
       useAgentInvoke({ endpointUrl: "https://pod.example.com", appId: APP_ID, adapters }),
@@ -158,7 +158,7 @@ describe("useAgentInvoke status lifecycle", () => {
       { role: "assistant", text: "" },
       { role: "user", text: "second", clientMessageId: "cmid-second", precedingTurnCount: 0 },
     ]);
-    expect(result.current.sendStates).toEqual({ "cmid-status": "sending", "cmid-second": "sending" });
+    expect(result.current.sendStates).toEqual({ "cmid-status": "sending", "cmid-second": "waiting" });
     await feed(null);
     await act(async () => {
       await sendDone!;

@@ -335,7 +335,7 @@ function withoutEmptyReplyOf(rows: readonly AgentMessage[], clientMessageId: str
 
 /**
  * One request the hook has open (the queue wire, increment 1). Several can be open on one thread: a send while
- * another runs goes at once, and the server queues it.
+ * another runs goes once the server has every earlier one, and the server queues it.
  */
 interface LiveRequest {
   /** The words the reader sent, which Stop and `cancelWaiting` hand back. */
@@ -343,20 +343,16 @@ interface LiveRequest {
   readonly controller: AbortController;
   /** Sent while another request of this hook was open. */
   readonly behind: boolean;
-  /** Waiting for its turn: the server said `queued`, or the hook holds it after an older server's busy refusal. */
+  /** Waiting for its turn: the server said `queued`, or the hook holds it here behind an earlier one. */
   queued: boolean;
+  /** The server has it (`queued` or `session`): its place in the conversation is fixed. */
+  taken: boolean;
   /** Its turn started (`session`) or it was answered with others (`done` with `merged`): it can no longer be taken back. */
   locked: boolean;
   /** Taken back by Stop or `cancelWaiting`: its rows and ledger entry already left the transcript. */
   withdrawn: boolean;
   /** Stopped while waiting, and kept (`abortKeepingWaiting()`): it ends as a send that did not run. */
   keptNotSent: boolean;
-}
-
-/** Whether a request was opened before `clientMessageId` and is still open (a Map keeps send order). */
-function hasEarlierOpen(open: ReadonlyMap<string, LiveRequest>, clientMessageId: string): boolean {
-  for (const key of open.keys()) return key !== clientMessageId;
-  return false;
 }
 
 /**
@@ -626,13 +622,17 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
   const turnShapesRef = useRef(new Map<string, RequestShape>());
 
   // The queue wire (increment 1): every request this hook has open, by clientMessageId, in send order. A send while
-  // another runs goes at once; the server queues it (or an older one refuses it as busy, and the hook holds it).
+  // another runs goes once the server has every earlier one; the server queues it (or an older one refuses it as busy,
+  // and the hook holds it).
   const liveRef = useRef(new Map<string, LiveRequest>());
   // The request whose turn `status` and `activeTool` describe: the one sent with nothing else open, or the latest one
   // admitted. Only it moves them, so a waiting message never flips the running turn's status.
   const statusOwnerRef = useRef<string | null>(null);
-  // Wakes each message held back behind earlier ones whenever a request closes.
-  const closeListenersRef = useRef(new Set<() => void>());
+  // Set by a `SESSION_BUSY` on a message behind one of ours: a server with the queue would have queued it, this one takes
+  // one message at a time. In memory only and per app, like the request shape's fallback.
+  const queuelessRef = useRef(false);
+  // Wakes each message held back behind earlier ones whenever the server takes a request, or one closes.
+  const heldRef = useRef(new Set<() => void>());
   /** Close every open request. */
   const closeAll = useCallback((): void => {
     for (const request of liveRef.current.values()) request.controller.abort();
@@ -694,10 +694,10 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
     setAdopted(false);
     setSendStates({});
     // Another app is another agent: its offer is unknown until its first turn,
-    // and its runtime is tried at shape 2 again.
+    // its runtime is tried at shape 2 again, and may queue.
     setAcceptedInputKinds(null);
     setAcceptedPartKinds(null);
-    downgradedRef.current = false;
+    downgradedRef.current = queuelessRef.current = false;
     turnShapesRef.current.clear();
 
     let cancelled = false;
@@ -818,46 +818,34 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
     if (ids.length === 0) return;
     setMessages((prev) => ids.reduce<AgentMessage[]>((rows, id) => withoutFailedRow(rows, id), prev.slice()));
     setSendStates((prev) => {
-      const held = ids.filter((id) => id in prev);
-      if (held.length === 0) return prev;
       const next: Record<string, SendState> = { ...prev };
-      for (const id of held) delete next[id];
+      for (const id of ids) delete next[id];
       return next;
     });
   }, []);
 
-  /** Stop every open request; each waiting one is taken back, or (`keep`) kept as a send that did not run. */
-  const stopAll = useCallback((keep: boolean): readonly WithdrawnSend[] => {
+  /** Stop every open request, or the one named; each still waiting is taken back, or (`keep`) kept as a send that did not run. */
+  const stopSends = useCallback((keep: boolean, only?: string): readonly WithdrawnSend[] => {
     const taken: WithdrawnSend[] = [];
     for (const [clientMessageId, request] of liveRef.current) {
+      if ((only ?? clientMessageId) !== clientMessageId) continue;
       if (!request.locked && (request.behind || request.queued)) {
         if (keep) request.keptNotSent = true;
         else {
           request.withdrawn = true;
           taken.push({ clientMessageId, text: request.text });
         }
-      }
+      } else if (only !== undefined) continue;
       request.controller.abort();
     }
     withdraw(taken.map((t) => t.clientMessageId));
     return taken;
   }, [withdraw]);
-  const abort = useCallback((): readonly WithdrawnSend[] => stopAll(false), [stopAll]);
+  const abort = useCallback((): readonly WithdrawnSend[] => stopSends(false), [stopSends]);
   const abortKeepingWaiting = useCallback((): void => {
-    stopAll(true);
-  }, [stopAll]);
-
-  const cancelWaiting = useCallback(
-    (clientMessageId: string): WithdrawnSend | null => {
-      const request = liveRef.current.get(clientMessageId);
-      if (request === undefined || request.locked || !(request.behind || request.queued)) return null;
-      request.withdrawn = true;
-      request.controller.abort();
-      withdraw([clientMessageId]);
-      return { clientMessageId, text: request.text };
-    },
-    [withdraw],
-  );
+    stopSends(true);
+  }, [stopSends]);
+  const cancelWaiting = useCallback((clientMessageId: string): WithdrawnSend | null => stopSends(false, clientMessageId)[0] ?? null, [stopSends]);
 
   const reset = useCallback(() => {
     closeAll();
@@ -1027,16 +1015,32 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
       markSend("sending");
       turnShapesRef.current.set(clientMessageId, shape);
       const controller = new AbortController();
+      const stopped = (): boolean => controller.signal.aborted;
       const request: LiveRequest = {
         text: input,
         controller,
         behind: liveRef.current.size > 0,
         queued: false,
+        taken: false,
         locked: false,
         withdrawn: false,
         keptNotSent: false,
       };
       liveRef.current.set(clientMessageId, request);
+      /**
+       * Whether this message must wait here for an earlier one, so that the server gets them in the order they were
+       * written. An earlier one the server does not have yet may still be waiting out a refusal (a full, waking or
+       * restarting agent), and a later one sent meanwhile would go first. A server without the queue takes one at a time
+       * (`queueless`): there it waits until every earlier one has closed.
+       */
+      const mustWait = (queueless: boolean): boolean => {
+        for (const [key, earlier] of liveRef.current) {
+          if (key === clientMessageId) break;
+          if (queueless || !earlier.taken) return true;
+        }
+        return false;
+      };
+      const wakeHeld = (): void => heldRef.current.forEach((wake) => wake());
       if (!request.behind) {
         statusOwnerRef.current = clientMessageId;
         setStatus("connecting");
@@ -1130,7 +1134,7 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         }
       };
       const armStallTimer = (windowMs?: number): void => {
-        if (!stall || turnEnded || controller.signal.aborted) return;
+        if (!stall || turnEnded || stopped()) return;
         clearStallTimer();
         stallTimer = setTimeout(() => {
           void onStallWindow();
@@ -1219,7 +1223,7 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         setAdopted(true);
       };
       const onStallWindow = async (): Promise<void> => {
-        if (!stall || turnEnded || controller.signal.aborted || probeInFlight) return;
+        if (!stall || turnEnded || stopped() || probeInFlight) return;
         const tid = threadIdRef.current;
         const history = adaptersRef.current.history;
         if (tid && history) {
@@ -1232,7 +1236,7 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
             result = null; // transient read failure = one fruitless probe
           }
           probeInFlight = false;
-          if (turnEnded || controller.signal.aborted) return;
+          if (turnEnded || stopped()) return;
           // Bytes resumed while the probe was in flight: the stream is alive
           // — discard the now-stale read; the chunk observer already reset
           // the count and re-armed the clock.
@@ -1287,12 +1291,12 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
           }
         };
         let result = await readHistory();
-        if (!holdsFinishedReply(result) && tid && history && !controller.signal.aborted) {
+        if (!holdsFinishedReply(result) && tid && history && !stopped()) {
           await delayUnlessAborted(stall?.windowMs ?? STALL_RECOVERY_DEFAULTS.windowMs, controller.signal);
-          if (!controller.signal.aborted) result = await readHistory();
+          if (!stopped()) result = await readHistory();
         }
         probeInFlight = false;
-        if (!controller.signal.aborted) {
+        if (!stopped()) {
           if (holdsFinishedReply(result)) {
             const adoptedResult = result;
             endTurnWith(() => adoptFrom(adoptedResult));
@@ -1316,7 +1320,7 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         if (hydrationRef.current) {
           await hydrationRef.current;
         }
-        if (controller.signal.aborted) return;
+        if (stopped()) return;
         // The agent ended the current conversation: this send starts a new
         // one. The closed thread's id is dropped (here and in storage), so the
         // pod mints a fresh thread and the `session` frame names it.
@@ -1392,13 +1396,21 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         // its docblock owns the switch semantics); this hook only maps each
         // semantic event onto React state.
         const streamTurn = async (body: InvokeBody | InvokeBodyV2): Promise<void> => {
-          for await (const ev of invokeTurn({ url: invokeUrl, body, signal: controller.signal }, transport)) {
+          const onBusy = (): boolean => {
+            // Behind none of ours the server is busy elsewhere (another conversation), which says nothing of a queue.
+            const behindOne = mustWait(true);
+            queuelessRef.current ||= behindOne;
+            return behindOne;
+          };
+          for await (const ev of invokeTurn({ url: invokeUrl, body, signal: controller.signal, onBusy }, transport)) {
             if (ev.kind === "queued") {
               // The thread is answering another message: this one waits its turn (the queue wire's E2/E3/E4).
               if (!request.locked) {
                 request.queued = true;
                 markSend("waiting");
               }
+              request.taken = true;
+              wakeHeld();
             } else if (ev.kind === "session") {
               // The pod is awake and the turn is admitted — 'connecting' ends
               // here, and so does the R0 "sending" state (absent = sent).
@@ -1421,6 +1433,9 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
                 setThreadId(ev.threadId);
                 void adapters.storage.save(threadStorageKey(appId), ev.threadId);
               }
+              // After the thread id: a message held behind a conversation's first one goes into that conversation.
+              request.taken = true;
+              wakeHeld();
               // Cutting the stream here also stops the run on the runtime side.
               if (!turnAcknowledged(ev)) {
                 endTurnWith(() => {
@@ -1491,7 +1506,7 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
             // clientMessageId, so the runtime's idempotency still holds), and
             // this instance writes shape 1 for every new turn from now on. Any
             // other refusal, or one after shape 1, is the turn's failure below.
-            if (sentShape !== 2 || admitted || controller.signal.aborted || !isRequestShapeRefusal(e)) throw e;
+            if (sentShape !== 2 || admitted || stopped() || !isRequestShapeRefusal(e)) throw e;
             downgradedRef.current = true;
             sentShape = 1;
             turnShapesRef.current.set(clientMessageId, 1);
@@ -1509,33 +1524,38 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
           }
           return "streamed";
         };
-        try {
-          if ((await sendOnce()) === "failed") return;
-        } catch (e) {
-          // N-1 with a server before the queue: a message sent behind a running reply is refused as busy, before
-          // anything is stored. It waits ("waiting") until every earlier request of this hook has closed, then goes
-          // once more under the same key. A refusal after that is the turn's failure below.
-          if (!request.behind || admitted || controller.signal.aborted || !isBusyBehindRefusal(e)) throw e;
-          request.queued = true;
-          markSend("waiting");
-          // No reply is due while it waits behind another: the watchdog sleeps, and wakes for the resend.
-          clearStallTimer();
-          await new Promise<void>((resolve) => {
-            const check = (): void => {
-              if (!controller.signal.aborted && hasEarlierOpen(liveRef.current, clientMessageId)) return;
-              closeListenersRef.current.delete(check);
-              controller.signal.removeEventListener("abort", check);
-              resolve();
-            };
-            closeListenersRef.current.add(check);
-            controller.signal.addEventListener("abort", check, { once: true });
-            check();
-          });
-          if (controller.signal.aborted) return;
-          request.queued = false;
-          markSend("sending");
-          armStallTimer(stall?.preFirstByteWindowMs);
-          if ((await sendOnce()) === "failed") return;
+        // N-1 with a server before the queue, not known to be one yet: a message sent behind a running reply is refused
+        // as busy before anything is stored. It then waits like the others and goes once more under the same key. A
+        // refusal after that is the turn's failure below.
+        for (let refusedBusy = false; ; ) {
+          const held = (): boolean => !stopped() && mustWait(queuelessRef.current);
+          if (held()) {
+            request.queued = true;
+            markSend("waiting");
+            // No reply is due while it waits behind another: the watchdog sleeps, and wakes for the send.
+            clearStallTimer();
+            await new Promise<void>((resolve) => {
+              const check = (): void => {
+                if (held()) return;
+                heldRef.current.delete(check);
+                resolve();
+              };
+              heldRef.current.add(check);
+              controller.signal.addEventListener("abort", check);
+            });
+            if (stopped()) return;
+            request.queued = false;
+            markSend("sending");
+            armStallTimer(stall?.preFirstByteWindowMs);
+          }
+          try {
+            if ((await sendOnce()) === "failed") return;
+            break;
+          } catch (e) {
+            if (refusedBusy || !request.behind || admitted || stopped() || !isBusyBehindRefusal(e)) throw e;
+            refusedBusy = true;
+            queuelessRef.current ||= mustWait(true);
+          }
         }
         // ── The queue wire: a waiting message that was not run ──────────
         // E4 (`done` with no `session` and no `merged`) and E6 (the stream ended after `queued`, before `session`):
@@ -1543,7 +1563,7 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         // it sent any: the Router's E4 always sends its `error` first (SESSION_UNAVAILABLE), so the reader sees that
         // line and code, and NOT_RUN is in practice E6's. The same rule covers any `done` without `session` on a send
         // that was never queued (an in-band refusal before the turn): failed with Retry, where it used to stay "sending".
-        if (!admitted && !merged && !turnEnded && !controller.signal.aborted && (sawDone || request.queued)) {
+        if (!admitted && !merged && !turnEnded && !stopped() && (sawDone || request.queued)) {
           if (!sawErrorFrame) {
             setError(NOT_RUN_MESSAGE);
             setErrorCode(CLIENT_ERROR_CODES.NOT_RUN);
@@ -1557,7 +1577,7 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         // cut (a proxy, a pod restart). Not a quiet end: the #192 machinery
         // decides ({@link probeAfterCut}). A failure the pod already voiced
         // in-band keeps its own words and code, with no probe.
-        if (!sawDone && !sawErrorFrame && !turnEnded && !controller.signal.aborted) {
+        if (!sawDone && !sawErrorFrame && !turnEnded && !stopped()) {
           await probeAfterCut();
         }
       } catch (e) {
@@ -1571,12 +1591,12 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         // A coded refusal (`AgentResponseError`) and a user abort keep their
         // own handling below.
         const cutAfterAdmission =
-          admitted && !(e instanceof AgentResponseError) && !turnEnded && !controller.signal.aborted;
+          admitted && !(e instanceof AgentResponseError) && !turnEnded && !stopped();
         if (cutAfterAdmission) {
           if (!sawErrorFrame) await probeAfterCut();
           return;
         }
-        if (!controller.signal.aborted) {
+        if (!stopped()) {
           setError(e instanceof Error ? e.message : "failed to reach agent");
           // Pre-stream refusals arrive as a thrown AgentResponseError carrying
           // the pod's structured code (a transport-level saturation retry has
@@ -1625,7 +1645,7 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         clearStallTimer();
         externalSignal?.removeEventListener("abort", onExternalAbort);
         liveRef.current.delete(clientMessageId);
-        for (const wake of [...closeListenersRef.current]) wake();
+        wakeHeld();
         if (statusOwnerRef.current === clientMessageId) {
           statusOwnerRef.current = null;
           setStatus("ready");
@@ -1635,10 +1655,10 @@ export function useInvokeBody(opts: UseAgentInvokeOptions, turnContextFeature: T
         // A turn aborted before any assistant text streamed leaves an empty
         // placeholder bubble — drop it so a stopped turn doesn't linger as a
         // blank assistant message.
-        if (!request.withdrawn && controller.signal.aborted && assistantText === "") {
+        if (!request.withdrawn && stopped() && assistantText === "") {
           setMessages((prev) => withoutEmptyReplyOf(prev, clientMessageId));
         }
-        if (!request.withdrawn && controller.signal.aborted && !endedByWatchdog) {
+        if (!request.withdrawn && stopped() && !endedByWatchdog) {
           // USER abort (abort() or the external signal): surface it, and a
           // pre-admission cancel clears the "sending" entry — a turn the
           // user stopped is not a failed send.

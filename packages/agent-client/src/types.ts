@@ -286,6 +286,12 @@ export interface InvokeRequest {
   body: unknown;
   /** Aborts the in-flight stream. */
   signal: AbortSignal;
+  /**
+   * Called when the server refuses this request because its conversation is still answering (`SESSION_BUSY`, never a
+   * full queue). `true` means the sender holds the message itself, behind an earlier one: the refusal surfaces at once,
+   * with no wait and no re-send. Absent, or `false`: `withSaturationRetry` waits and sends it once more.
+   */
+  onBusy?: () => boolean;
 }
 
 /**
