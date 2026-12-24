@@ -25,7 +25,7 @@ import { buildHostContext, type HostBoot } from "../boot-context.js";
  * (NOT a cast) pins the streamed overload.
  */
 const realOpenaiRun: OpenaiRunFn = (agent, input, options) =>
-  openaiRun(agent, input, { stream: true, ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}) });
+  openaiRun(agent, input, { stream: true, toolNotFoundBehavior: options.toolNotFoundBehavior, ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}) });
 
 export function createRunner(boot: HostBoot = {}): FrameworkRunner {
   const bootCtx = buildHostContext(process.env, boot.envelope);

@@ -73,6 +73,10 @@ import {
   listCredentials,
   MODEL_TEXT_INPUT_KIND_CAPABILITIES,
   contextCapabilities,
+  MCP_SERVER_DEADLINE_MS,
+  McpDeadlineError,
+  mcpFailureReason,
+  withMcpDeadline,
   type CredentialFile,
   type Emitter,
   type JsonValue,
@@ -303,12 +307,14 @@ export function buildToolsets(
  * once read as "the agent ran toolless". This wrapper rides the ADK's own
  * per-round `getTools()` (no extra listing round, no extra close-noise) and
  * writes, once per server per turn, how many tools attached; a server whose
- * listing throws is NAMED and the error rethrown — the ADK's behaviour is
- * unchanged. Toolsets without `getTools` pass through untouched.
+ * listing fails, or takes longer than `deadlineMs`, is NAMED once and answers
+ * no tools, so it costs its own tools and never the turn (guuey#3955: the ADK
+ * itself ends the turn). Toolsets without `getTools` pass through untouched.
  */
 export function instrumentToolsets(
   entries: ReadonlyArray<{ name: string; toolset: unknown }>,
   write: (line: string) => void,
+  deadlineMs: number = MCP_SERVER_DEADLINE_MS,
 ): unknown[] {
   return entries.map(({ name, toolset }) => {
     if (typeof toolset !== "object" || toolset === null) return toolset;
@@ -316,13 +322,18 @@ export function instrumentToolsets(
     if (typeof original !== "function") return toolset;
     const listTools = original as (this: unknown, ...args: unknown[]) => Promise<unknown>;
     let announced = false;
+    let failed = false;
+    let silent = false;
     const wrapped = async function (this: unknown, ...args: unknown[]): Promise<unknown> {
+      if (silent) return []; // it did not answer in time: never wait for it twice in one turn
       let tools: unknown;
       try {
-        tools = await listTools.apply(toolset, args);
+        tools = await withMcpDeadline(listTools.apply(toolset, args), deadlineMs);
       } catch (err) {
-        write(`[guuey] MCP toolset "${name}" listTools FAILED: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`);
-        throw err;
+        if (!failed) write(`[guuey] MCP toolset "${name}" listTools FAILED: ${mcpFailureReason(err)}`);
+        failed = true;
+        silent = err instanceof McpDeadlineError;
+        return [];
       }
       if (!announced) {
         announced = true;

@@ -230,6 +230,15 @@ export { serve, serveOn, type ServeOptions } from "./serve.js";
 export { Turn, type WorkerHandler } from "./turn.js";
 export { serveNative, serveNativeOn } from "./serve-native.js";
 export type { NativeEmit, NativeHandler, NativeServeInfo } from "./serve-native.js";
+export {
+  MCP_SERVER_DEADLINE_MS,
+  McpDeadlineError,
+  connectUsableMcpServers,
+  mcpFailureReason,
+  withMcpDeadline,
+  type UsableMcpServer,
+  type UsableMcpServersOptions,
+} from "./mcp-survive.js";
 export { mcpToolCustomData, type McpToolCustomData, type McpToolCustomDataContext } from "./mcp-custom-data.js";
 export {
   modelMayCallTool,

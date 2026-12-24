@@ -20,6 +20,7 @@ import { toolGateErrors, toolGatePredicate } from "@guuey/config";
 import {
   MODEL_TEXT_INPUT_KIND_CAPABILITIES,
   TOOL_GATES_CAPABILITY,
+  connectUsableMcpServers,
   mcpToolCustomData,
   modelVisibleToolFilterWith,
   openaiTurnInput,
@@ -68,21 +69,21 @@ await serveNative(
         })
     );
 
+    // A server that cannot be used costs its own tools, never the turn.
+    const usable = await connectUsableMcpServers(mcpServers);
     try {
-      for (const server of mcpServers) {
-        await server.connect();
-      }
-
       const sdkAgent = new Agent({
         name: "guuey-agent",
         instructions: systemPrompt(invoke, agent) ?? "You are a helpful assistant.",
-        mcpServers: mcpServers as MCPServer[],
+        mcpServers: usable as MCPServer[],
         ...(agent.model ? { model: agent.model } : {}),
       });
 
       // The turn's images (if any) as input_image parts, then the text.
       const stream = await run(sdkAgent, openaiTurnInput(invoke, withHistory(invoke)), {
         stream: true,
+        // A tool that is gone (its server died in this turn) answers the model with an error; the default ends the turn.
+        toolNotFoundBehavior: "return_error_to_model",
         ...(agent.runtime?.maxTurns ? { maxTurns: agent.runtime.maxTurns } : {}),
       });
 
@@ -105,7 +106,7 @@ await serveNative(
 
       return typeof stream.finalOutput === "string" ? stream.finalOutput : "";
     } finally {
-      await Promise.allSettled(mcpServers.map((s) => s.close()));
+      await Promise.allSettled(usable.map((s) => s.close()));
     }
   },
   {

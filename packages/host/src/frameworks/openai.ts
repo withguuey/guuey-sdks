@@ -39,7 +39,7 @@ import {
   type AgentInputItem,
   type RunStreamEvent,
 } from "@openai/agents";
-import { MODEL_TEXT_INPUT_KIND_CAPABILITIES, contextCapabilities, invokeImagesCapabilities, mcpToolCustomData, invokePartStates, invokePartsCapabilities, openaiTurnInput, storeTurnImages, storeTurnParts } from "@guuey/worker";
+import { MODEL_TEXT_INPUT_KIND_CAPABILITIES, connectUsableMcpServers, contextCapabilities, invokeImagesCapabilities, mcpToolCustomData, invokePartStates, invokePartsCapabilities, openaiTurnInput, storeTurnImages, storeTurnParts } from "@guuey/worker";
 import { modelToolFilterFor, reportToolGateErrors, type ToolGates } from "../mcp-tool-gates.js";
 import type { Emitter, JsonValue } from "@guuey/worker";
 import {
@@ -94,7 +94,7 @@ export interface OpenaiRunResult extends AsyncIterable<RunStreamEvent> {
 export type OpenaiRunFn = (
   agent: Agent,
   input: string | AgentInputItem[],
-  options: { stream: true; maxTurns?: number },
+  options: { stream: true; maxTurns?: number; toolNotFoundBehavior: "return_error_to_model" },
 ) => Promise<OpenaiRunResult>;
 
 /**
@@ -201,21 +201,14 @@ export async function runInvokeOpenai(
     return;
   }
 
-  try {
-    for (const server of mcpServers) {
-      await server.connect();
-    }
-  } catch (err) {
-    await closeAll(mcpServers);
-    emit.error(err instanceof Error ? err.message : String(err));
-    return;
-  }
+  // A server that cannot be used costs its own tools, never the turn (guuey#3955).
+  const usable = await connectUsableMcpServers(mcpServers);
 
   try {
     const maxTurns = snapshot.runtime?.maxTurns;
     // `MCPServerStreamableHttp` IS an `MCPServer`; the Agent's `mcpServers` field
     // is `MCPServer[]` — widen via the interface (no cast; structural subtype).
-    const servers: MCPServer[] = mcpServers;
+    const servers: MCPServer[] = usable;
     const agent = new Agent({
       name: "guuey-agent",
       instructions,
@@ -225,6 +218,9 @@ export async function runInvokeOpenai(
 
     const stream = await run(agent, withTurnContext(turnContext, openaiTurnInput(invoke)), {
       stream: true,
+      // A tool whose server died in the middle of the turn is gone from the next listing; the SDK's default ends
+      // the turn when the model names it again. The model reads an error instead (SDKs before the option ignore it).
+      toolNotFoundBehavior: "return_error_to_model",
       ...(maxTurns !== undefined ? { maxTurns } : {}),
     });
 
@@ -258,7 +254,7 @@ export async function runInvokeOpenai(
   } catch (err) {
     emit.error(err instanceof Error ? err.message : String(err));
   } finally {
-    await closeAll(mcpServers);
+    await closeAll(usable);
   }
 }
 

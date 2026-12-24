@@ -394,18 +394,51 @@ describe("instrumentToolsets (guuey#983)", () => {
     expect(lines).toEqual(["[guuey] MCP tools attached: ggui (2)"]);
   });
 
-  it("names a server whose listing FAILS and rethrows (the ADK's behaviour is unchanged)", async () => {
+  it("names a server whose listing FAILS once and answers no tools, so the turn goes on (guuey#3955)", async () => {
     const lines: string[] = [];
     const toolset = {
       getTools: async () => {
-        throw new Error("ECONNREFUSED 10.0.0.1:443");
+        throw new Error("fetch https://relay.example/cap/abc failed");
       },
     };
     const [wrapped] = instrumentToolsets([{ name: "guuey-memory", toolset }], (line) => lines.push(line)) as [
       { getTools: () => Promise<unknown[]> },
     ];
-    await expect(wrapped.getTools()).rejects.toThrow(/ECONNREFUSED/);
-    expect(lines).toEqual(['[guuey] MCP toolset "guuey-memory" listTools FAILED: Error: ECONNREFUSED 10.0.0.1:443']);
+    expect(await wrapped.getTools()).toEqual([]);
+    expect(await wrapped.getTools()).toEqual([]);
+    expect(lines).toEqual(['[guuey] MCP toolset "guuey-memory" listTools FAILED: fetch <address> failed']);
+  });
+
+  it("does not wait for a server that never answers", async () => {
+    const lines: string[] = [];
+    let calls = 0;
+    const toolset = {
+      getTools: () => {
+        calls += 1;
+        return new Promise<unknown[]>(() => undefined);
+      },
+    };
+    const [wrapped] = instrumentToolsets([{ name: "slow", toolset }], (line) => lines.push(line), 20) as [
+      { getTools: () => Promise<unknown[]> },
+    ];
+    expect(await wrapped.getTools()).toEqual([]);
+    expect(await wrapped.getTools()).toEqual([]);
+    expect(calls).toBe(1);
+    expect(lines).toEqual(['[guuey] MCP toolset "slow" listTools FAILED: no answer within 20 ms']);
+  });
+
+  it("offers the tools again once the server lists them again", async () => {
+    let up = false;
+    const toolset = {
+      getTools: async () => {
+        if (!up) throw new Error("down");
+        return [{ name: "t" }];
+      },
+    };
+    const [wrapped] = instrumentToolsets([{ name: "s", toolset }], () => undefined) as [{ getTools: () => Promise<unknown[]> }];
+    expect(await wrapped.getTools()).toEqual([]);
+    up = true;
+    expect(await wrapped.getTools()).toEqual([{ name: "t" }]);
   });
 
   it("passes a toolset without getTools through untouched", () => {
