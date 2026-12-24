@@ -118,6 +118,9 @@ export const WORKING_TREE_TAR_EXCLUDE_ARGV: readonly string[] = [
   ...PACK_EXCLUDED_IN_DIR.flatMap(([dir, file]) => [`--exclude=${dir}/${file}`, `--exclude=*/${dir}/${file}`]),
 ];
 
+/** Root folders a pack leaves out by default: a project's own build output, which the build on guuey does not need. */
+const ROOT_BUILD_OUTPUT: readonly string[] = ['dist'];
+
 /**
  * Build the tar source-argument list for a working-tree tar invocation,
  * stripping the project's own root-level `dist/` WITHOUT touching a nested
@@ -146,9 +149,9 @@ export const WORKING_TREE_TAR_EXCLUDE_ARGV: readonly string[] = [
  * and `tar --exclude` still applies to these explicitly-named top-level
  * arguments, not just implicit recursion.
  */
-export function workingTreeTarSourceArgs(cwd: string, omitTopLevel: readonly string[] = []): string[] {
+export function workingTreeTarSourceArgs(cwd: string, omitTopLevel: readonly string[] = ROOT_BUILD_OUTPUT): string[] {
   return readdirSync(cwd)
-    .filter((entry) => entry !== 'dist' && !omitTopLevel.includes(entry))
+    .filter((entry) => !omitTopLevel.includes(entry))
     .map((entry) => `./${entry}`);
 }
 
@@ -166,7 +169,7 @@ export function workingTreeTarSourceArgs(cwd: string, omitTopLevel: readonly str
  * the single-quote escaping they carried was POSIX-only and passed literal
  * quotes to tar on Windows).
  */
-export function tarWorkingTree(tarballPath: string, cwd: string, omitTopLevel: readonly string[] = []): void {
+export function tarWorkingTree(tarballPath: string, cwd: string, omitTopLevel: readonly string[] = ROOT_BUILD_OUTPUT): void {
   execFileSync(
     'tar',
     ['czf', tarballPath, ...WORKING_TREE_TAR_EXCLUDE_ARGV, ...workingTreeTarSourceArgs(cwd, omitTopLevel)],
@@ -233,7 +236,7 @@ export interface PackResult {
  * `guuey.worker.js` locally right before packing, and the scaffold's
  * `.gitignore` ignores that build artifact, so `git archive HEAD` would ship
  * a tarball with no worker in it. SECURITY-CRITICAL: this path excludes
- * `.env*`, `.npmrc`, `node_modules`, `.git`, `.guuey-dev`, `dist`, and
+ * `.env*`, `.npmrc`, `node_modules`, `.git`, `.guuey-dev`, the root `dist` (unless `entry` is in it), and
  * `*.tsbuildinfo` explicitly — a working-tree tar is the one packing path
  * that could otherwise leak an uncommitted local secret file into a build
  * image.
@@ -252,11 +255,18 @@ export function packSource(opts: {
    * so passing this without `includeWorkingTree` is a programming error.
    */
   omitTopLevel?: readonly string[];
+  /**
+   * The built file the deploy runs, relative to `cwd`. When it is under the root `dist/`, that folder ships: left out, the
+   * upload would carry no worker, and nothing before the first message would say so.
+   */
+  entry?: string;
 }): PackResult {
-  const { buildId, cwd, includeWorkingTree = false, omitTopLevel = [] } = opts;
-  if (omitTopLevel.length > 0 && !includeWorkingTree) {
+  const { buildId, cwd, includeWorkingTree = false, entry } = opts;
+  if ((opts.omitTopLevel ?? []).length > 0 && !includeWorkingTree) {
     throw new Error('packSource: omitTopLevel needs includeWorkingTree');
   }
+  const entryFolder = entry === undefined ? undefined : relative(cwd, resolve(cwd, entry)).split(sep)[0];
+  const omitTopLevel = [...ROOT_BUILD_OUTPUT.filter((name) => name !== entryFolder), ...(opts.omitTopLevel ?? [])];
   const tarballPath = join(tmpdir(), `ggui-deploy-${buildId}.tar.gz`);
 
   console.log('  Packaging source...');
@@ -435,7 +445,7 @@ export function packSource(opts: {
         archived = false;
       }
       if (!archived) {
-        tarWorkingTree(tarballPath, cwd);
+        tarWorkingTree(tarballPath, cwd, omitTopLevel);
       }
     }
   } catch {
@@ -491,17 +501,16 @@ function cmdArg(file: string, arg: string): string {
 /**
  * What the staging copy leaves out (guuey#3285, guuey#3502):
  * - the shared never-packed list ({@link isPackExcludedPath}) at any depth;
- * - `dist` at the project ROOT only, so a vendored dependency's
- *   `vendor/some-dep/dist/` still ships;
- * - the caller's `omitTopLevel` entries, at the root only.
+ * - the `omitTopLevel` entries at the project ROOT only ({@link ROOT_BUILD_OUTPUT} unless told otherwise), so a vendored
+ *   dependency's `vendor/some-dep/dist/` still ships.
  *
  * `relPath` is relative to the project root, in this platform's separators.
  */
-export function isStagingExcluded(relPath: string, omitTopLevel: readonly string[] = []): boolean {
+export function isStagingExcluded(relPath: string, omitTopLevel: readonly string[] = ROOT_BUILD_OUTPUT): boolean {
   if (relPath === '') return false;
   const parts = relPath.split(sep);
   const name = parts[parts.length - 1]!;
-  if (parts.length === 1 && (name === 'dist' || omitTopLevel.includes(name))) return true;
+  if (parts.length === 1 && omitTopLevel.includes(name)) return true;
   return isPackExcludedPath(parts);
 }
 
@@ -511,7 +520,7 @@ export function isStagingExcluded(relPath: string, omitTopLevel: readonly string
  * copied as links with their target text unchanged, and timestamps are kept,
  * as `rsync -a` did.
  */
-export function copyStagingTree(cwd: string, stagingDir: string, omitTopLevel: readonly string[] = []): void {
+export function copyStagingTree(cwd: string, stagingDir: string, omitTopLevel: readonly string[] = ROOT_BUILD_OUTPUT): void {
   cpSync(cwd, stagingDir, {
     recursive: true,
     verbatimSymlinks: true,

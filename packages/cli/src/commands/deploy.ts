@@ -1248,6 +1248,7 @@ async function deployCode(opts: {
     cwd: root,
     includeWorkingTree: true,
     omitTopLevel,
+    entry: expectedOut,
   });
 
   const uploadRes = await apiRequest(auth.pat, config, 'POST', `/apps/${appId}/deploy/upload`, {

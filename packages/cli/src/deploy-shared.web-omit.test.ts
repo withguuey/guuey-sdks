@@ -147,6 +147,28 @@ describe('omitTopLevel reaches both working-tree packing paths at the ROOT only 
     }
   });
 
+  // `"worker": "dist/worker.js"`: the deploy's own check found the file, and the upload then left the folder out.
+  it.each<[string | undefined, boolean]>([
+    ['dist/worker.js', true],
+    ['./dist/worker.js', true],
+    ['guuey.worker.js', false],
+    ['distinct/worker.js', false],
+    [undefined, false],
+  ])('packSource with the real tar: entry %j -> the root dist/ ships: %s', (entry, ships) => {
+    mkdirSync(join(cwd, 'dist'));
+    writeFileSync(join(cwd, 'dist', 'worker.js'), '');
+    writeFileSync(join(cwd, 'dist', '.env'), 'KEY=x');
+    const { tarballPath } = packSource({ buildId: 'distentry', cwd, includeWorkingTree: true, omitTopLevel: ['web'], ...(entry === undefined ? {} : { entry }) });
+    try {
+      const listed = execFileSync('tar', ['tzf', tarballPath], { encoding: 'utf8' }).split('\n');
+      expect(listed.includes('./dist/worker.js')).toBe(ships);
+      expect(listed).not.toContain('./dist/.env');
+      expect(listed).not.toContain('./web/package.json');
+    } finally {
+      cleanup(tarballPath);
+    }
+  });
+
   it('refuses omitTopLevel on the git-archive path (committed files ship as they are)', () => {
     expect(() => packSource({ buildId: 'webomit2', cwd, omitTopLevel: ['web'] })).toThrow(
       'packSource: omitTopLevel needs includeWorkingTree',
