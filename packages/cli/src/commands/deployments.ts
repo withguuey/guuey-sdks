@@ -92,8 +92,8 @@ export async function deploymentsList(
 
   const res = await apiRequest(auth.pat, config, 'GET', `/apps/${appId}/deployments`);
   if (!res.ok) {
-    const data = (await res.json().catch(() => ({}))) as Record<string, string>;
-    out.error(data.error ?? `Failed: HTTP ${res.status}`);
+    const body: unknown = await res.json().catch(() => null);
+    out.error(out.appApiErrorMessage(res.status, body, appId, 'see the deployments of', `Failed: HTTP ${res.status}`));
     process.exit(1);
   }
 
@@ -180,8 +180,8 @@ export async function deploymentsLogs(
   );
 
   if (!res.ok) {
-    const data = (await res.json().catch(() => ({}))) as Record<string, string>;
-    out.error(data.error ?? `Failed: HTTP ${res.status}`);
+    const body: unknown = await res.json().catch(() => null);
+    out.error(out.appApiErrorMessage(res.status, body, appId, 'see the build logs of', `Failed: HTTP ${res.status}`));
     process.exit(1);
   }
 

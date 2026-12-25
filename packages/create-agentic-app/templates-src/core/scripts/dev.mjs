@@ -3,6 +3,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { devPreflight, isInteractiveTerminal } from "./lib/model-key.mjs";
 
@@ -24,8 +25,9 @@ const procs = [];
 function boot(name, command, args, opts = {}) {
   const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], ...opts });
   const prefix = `[${name}]`.padEnd(9);
-  child.stdout.on("data", (d) => process.stdout.write(String(d).replace(/^/gm, prefix)));
-  child.stderr.on("data", (d) => process.stderr.write(String(d).replace(/^/gm, prefix)));
+  // whole lines, so that one line carries one prefix however the output arrives
+  createInterface({ input: child.stdout }).on("line", (line) => process.stdout.write(`${prefix}${line}\n`));
+  createInterface({ input: child.stderr }).on("line", (line) => process.stderr.write(`${prefix}${line}\n`));
   child.on("exit", (code) => {
     if (code !== 0 && !shuttingDown) shutdown(`${name} exited (${code})`, 1);
   });
