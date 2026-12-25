@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { createEmitter, type WorkerEvent } from "@guuey/worker";
 import {
@@ -601,5 +603,60 @@ describe("an unreadable denylist entry is named on stderr (guuey#2585)", () => {
     const gateLines = lines.filter((line) => line.startsWith("[guuey] tools."));
     expect(gateLines).toHaveLength(1);
     expect(gateLines[0]).toMatch(/^\[guuey\] tools\.denylist entry "mcp__x__y" cannot be read/);
+  });
+});
+
+describe("one dead MCP server costs its own tools, never the turn (guuey#3955)", () => {
+  /** A server on this machine: `gone` answers 410 to everything, the other one connects and lists one tool. */
+  async function mcp(gone: boolean): Promise<{ url: string; close: () => void }> {
+    const http = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk: Buffer) => (body += chunk.toString()));
+      req.on("end", () => {
+        if (gone || req.method !== "POST") return void res.writeHead(410).end();
+        const message = JSON.parse(body) as { id?: number; method: string; params?: { protocolVersion?: string } };
+        if (message.id === undefined) return void res.writeHead(202).end();
+        const result =
+          message.method === "initialize"
+            ? { protocolVersion: message.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "s", version: "1" } }
+            : { tools: [{ name: "answer", inputSchema: { type: "object", properties: {} } }] };
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+      });
+    });
+    await new Promise<void>((ready) => http.listen(0, "127.0.0.1", ready));
+    return { url: `http://127.0.0.1:${String((http.address() as AddressInfo).port)}/mcp`, close: () => void http.close() };
+  }
+
+  it("runs the turn with the servers that connected, and names the other one on stderr", async () => {
+    const [dead, good] = [await mcp(true), await mcp(false)];
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      const { events, sink } = collector();
+      let attached: string[] = [];
+      let behavior = "";
+      const run: OpenaiRunFn = (agent, _input, options) => {
+        attached = agent.mcpServers.map((server) => server.name);
+        behavior = options.toolNotFoundBehavior;
+        return Promise.resolve(fakeResult({ events: [], finalOutput: "ok" }));
+      };
+      const listCredentials = () =>
+        [["dead", dead.url], ["good", good.url]].map(([name, url]) => ({ name: name!, cred: { url: url!, transport: "http" as const, headers: {} } }));
+      await runInvokeOpenai(
+        { ...snapshot, mcpServers: { dead: { kind: "external", url: dead.url, transport: "http" }, good: { kind: "external", url: good.url, transport: "http" }, ggui: false } },
+        invoke(),
+        { ...runtime, listCredentials },
+        createEmitter(sink),
+        run,
+      );
+      expect(attached).toEqual(["good"]);
+      expect(behavior).toBe("return_error_to_model");
+      expect(events.filter((e) => e.type === "error")).toEqual([]);
+      expect(events.at(-1)).toMatchObject({ type: "done", result: "ok" });
+      expect(stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('"dead"'))).toHaveLength(1);
+    } finally {
+      stderr.mockRestore();
+      dead.close();
+      good.close();
+    }
   });
 });

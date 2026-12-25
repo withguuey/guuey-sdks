@@ -42,19 +42,34 @@ const h = vi.hoisted(() => ({
   info: undefined as NativeServeInfo | undefined,
   servers: [] as ServerOptions[],
   defaultKeys: [] as string[],
+  /** Servers whose `connect()` fails. */
+  dead: new Set<string>(),
+  /** The server names each `Agent` was built with. */
+  attached: [] as string[][],
   /** The options each `run()` call received. */
-  runOptions: [] as Array<{ stream?: boolean }>,
+  runOptions: [] as Array<{ stream?: boolean; toolNotFoundBehavior?: string }>,
 }));
 
 vi.mock("@openai/agents", () => ({
   MCPServerStreamableHttp: class {
+    readonly name: string;
     constructor(options: ServerOptions) {
+      this.name = options.name;
       h.servers.push(options);
     }
-    async connect(): Promise<void> {}
+    async connect(): Promise<void> {
+      if (h.dead.has(this.name)) throw new Error("HTTP 410");
+    }
+    async listTools(): Promise<ListedTool[]> {
+      return [];
+    }
     async close(): Promise<void> {}
   },
-  Agent: class {},
+  Agent: class {
+    constructor(options: { mcpServers: { name: string }[] }) {
+      h.attached.push(options.mcpServers.map((server) => server.name));
+    }
+  },
   MaxTurnsExceededError: class extends Error {},
   setDefaultOpenAIKey: (key: string) => {
     h.defaultKeys.push(key);
@@ -323,5 +338,22 @@ describe("OpenAI template worker: declares the input kinds its text path handles
     expect(h.info?.capabilities).toEqual([...MODEL_TEXT_INPUT_KIND_CAPABILITIES, TOOL_GATES_CAPABILITY]);
     expect(h.info?.capabilities).toEqual([inputKindCapability("context-only"), "tool-gates.v1"]);
     expect(h.info?.context).toBe(true);
+  });
+});
+
+describe("one dead MCP server costs its own tools, never the turn (guuey#3955)", () => {
+  it("runs with the servers that connected, and a tool that is gone answers the model with an error", async () => {
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    h.dead.add("ggui");
+    try {
+      if (h.handler === undefined) throw new Error("the worker entry never called serveNative");
+      expect(await h.handler(invokeWith(undefined), emit)).toBe("ok");
+      expect(h.attached.at(-1)).toEqual(["todo"]);
+      expect(h.runOptions.at(-1)?.toolNotFoundBehavior).toBe("return_error_to_model");
+      expect(stderr.mock.calls.map(([line]) => String(line))).toEqual(['[guuey] MCP server "ggui" not connected: refused (HTTP 410)\n']);
+    } finally {
+      h.dead.clear();
+      stderr.mockRestore();
+    }
   });
 });

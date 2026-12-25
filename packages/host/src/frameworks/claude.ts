@@ -43,6 +43,7 @@ import {
   storeTurnParts,
   invokePartsCapabilities,
   invokePartStates,
+  mcpFailureKind,
 } from "@guuey/worker";
 import {
   buildOptions,
@@ -310,7 +311,7 @@ export async function awaitMcpReady(
   marks("setMcpServersAnswered");
   const names = Object.keys(servers);
   const problems = new Map<string, string>();
-  for (const [name, message] of Object.entries(result.errors)) problems.set(name, `error: ${message}`);
+  for (const [name, message] of Object.entries(result.errors)) problems.set(name, mcpFailureKind(message));
   if (names.length === 0) return [];
   const readyBy = Date.now() + readyMs;
   for (;;) {

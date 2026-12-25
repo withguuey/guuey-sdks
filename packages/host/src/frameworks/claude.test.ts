@@ -598,6 +598,17 @@ describe("the welcome card the Router already drew reaches the Claude turn's dir
 describe("the MCP-ready gate and the startup deadline (guuey#2139)", () => {
   const server = { fake: { type: "http" as const, url: "http://127.0.0.1:9/mcp" } };
 
+  it("a server the CLI refuses is named with what went wrong in fixed words", async () => {
+    const q: QueryHandle = {
+      initializationResult: () => Promise.resolve({ commands: [], agents: [], output_style: "default", available_output_styles: [], models: [], account: {} }),
+      setMcpServers: () => Promise.resolve({ added: [], removed: [], errors: { fake: "Error POSTing to endpoint (HTTP 410): some text" } }),
+      mcpServerStatus: () => Promise.resolve([]),
+      close: () => undefined,
+      [Symbol.asyncIterator]: () => streamOf()[Symbol.asyncIterator](),
+    };
+    expect(await awaitMcpReady(q, server)).toEqual(['MCP server "fake" not connected: refused (HTTP 410)']);
+  });
+
   it("a server still pending at the MCP-ready deadline is named and the gate opens", async () => {
     const q: QueryHandle = {
       initializationResult: () => Promise.resolve({ commands: [], agents: [], output_style: "default", available_output_styles: [], models: [], account: {} }),
